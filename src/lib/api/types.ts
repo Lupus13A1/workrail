@@ -67,28 +67,28 @@ export type UpdateProjectRequestDto = Partial<
 export type CreateIssueRequestDto = {
   projectId: string;
   title: string;
-  status?: string;
-  type?: IssueType;
-  priority?: IssuePriority;
-  assignee?: string;
-  description?: string;
-  sprint?: string;
-  points?: string;
-  parent?: string;
-  env?: string;
-  release?: string;
-  tags?: string[];
+  status?: string | undefined;
+  type?: IssueType | undefined;
+  priority?: IssuePriority | undefined;
+  assignee?: string | undefined;
+  description?: string | undefined;
+  sprint?: string | undefined;
+  points?: string | undefined;
+  parent?: string | undefined;
+  env?: string | undefined;
+  release?: string | undefined;
+  tags?: string[] | undefined;
 };
 
 export type UpdateIssueRequestDto = Partial<Omit<Issue, "id" | "key">> & {
-  version?: number;
+  version?: number | undefined;
 };
 
 export type MoveIssueRequestDto = {
   changes: Partial<Issue>;
-  targetId?: string;
-  position?: "before" | "after";
-  version?: number;
+  targetId?: string | undefined;
+  position?: "before" | "after" | undefined;
+  version?: number | undefined;
 };
 
 export type CreateSubtaskRequestDto = {
@@ -113,7 +113,7 @@ export type ProjectDocDto = {
   projectId: string;
   kind: ProjectDocKind;
   markdown: string;
-  labels?: string[];
+  labels?: string[] | undefined;
   version: number;
   updatedAt: string;
 };

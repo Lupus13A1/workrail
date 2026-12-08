@@ -152,7 +152,6 @@ function HomeWorkspace() {
           ) : (
             <section className="canvas">
               {subpage === "Project Brief" && <BriefView onCopy={store.copyText} />}
-              {subpage === "Sales & Billing" && <SalesView onNotice={store.setNotice} />}
               {subpage === "Manager Insights" && (
                 <InsightsView
                   issues={defaultIssues}
@@ -165,7 +164,7 @@ function HomeWorkspace() {
                 />
               )}
               {subpage === "MCP & AI Integration" && <IntegrationView onCopy={store.copyText} />}
-              {subpage === "Team & Seat-Day Billing" && <TeamView onNotice={store.setNotice} />}
+              {subpage === "Users & Members" && <TeamView onNotice={store.setNotice} />}
             </section>
           )}
         </main>
@@ -180,13 +179,6 @@ function HomeWorkspace() {
               openProject(created);
             }}
           />
-        ) : (
-          <section className="canvas">
-            {subpage === "Project Brief" && <BriefView onCopy={store.copyText} />}
-            {subpage === "Manager Insights" && <InsightsView issues={defaultIssues} onOpen={() => openProject(store.projects[0]!)} />}
-            {subpage === "MCP & AI Integration" && <IntegrationView onCopy={store.copyText} />}
-            {subpage === "Users & Members" && <TeamView onNotice={store.setNotice} />}
-          </section>
         )}
 
         {globalSearchOpen && (

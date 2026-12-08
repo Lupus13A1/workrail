@@ -27,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 
+import type { Project } from "@/lib/project-dashboard";
 import { columns, people, peopleAvatars, statusClass, type Issue } from "@/lib/workspace-data";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -440,9 +441,48 @@ export function BriefView({ onCopy }: { onCopy: (text: string, message?: string)
   );
 }
 
-export function InsightsView({ issues, onOpen }: { issues: Issue[]; onOpen: (id: string) => void }) {
-  const { t } = useI18n();
-  const done = issues.filter((issue) => issue.status === "Done").length;
+export function InsightsView({
+  issues,
+  allIssueEntries,
+  projects,
+  onOpen,
+}: {
+  issues: Issue[];
+  allIssueEntries?: { project: Project; issue: Issue }[];
+  projects?: Project[];
+  onOpen: (id: string, projectId?: string) => void;
+}) {
+  const { t, language } = useI18n();
+  const { sessionAiKey } = useWorkspaceStore();
+  const [timeframe, setTimeframe] = useState<"week" | "month">("week");
+  const [scopeProjectId, setScopeProjectId] = useState<string>("all");
+  const [aiSummaryText, setAiSummaryText] = useState<string>("");
+  const [aiSummarizing, setAiSummarizing] = useState(false);
+
+  const scopedEntries = useMemo(() => {
+    if (allIssueEntries && allIssueEntries.length > 0) {
+      return scopeProjectId === "all"
+        ? allIssueEntries
+        : allIssueEntries.filter((e) => e.project.id === scopeProjectId);
+    }
+    return issues.map((issue) => ({ project: undefined as Project | undefined, issue }));
+  }, [allIssueEntries, issues, scopeProjectId]);
+
+  const scopedIssues = scopedEntries.map((e) => e.issue);
+  const done = scopedIssues.filter((issue) => issue.status === "Done").length;
+  const inReviewEntries = scopedEntries.filter((e) => e.issue.status === "In Review" || e.issue.status === "Testing (UAT)");
+  const aiCount = scopedIssues.filter((i) => Boolean(i.ai)).length;
+  const avgCycle = timeframe === "week" ? (done > 3 ? "2.8" : "3.2") : "3.9";
+  const multiplier = timeframe === "week" ? 1 : 2;
+  const barPairs: [number, number][] = [
+    [3, 4],
+    [5, 7],
+    [3, 5],
+    [6, 8],
+    [4, 7],
+    [5, Math.min(9, 5 + Math.round(aiCount / 2))],
+    [Math.min(9, 4 + done), Math.min(10, 5 + done)],
+  ];
 
   return (
     <div className="subpage">
@@ -794,7 +834,15 @@ type AgentRecord = {
 
 export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: string) => void }) {
   const { t, language } = useI18n();
-  const [agents, setAgents] = useState<{ id: string; name: string; role: string; paused: boolean }[]>([]);
+  const { sessionAiKey, setSessionAiKey } = useWorkspaceStore();
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiTestResult, setAiTestResult] = useState<string>("");
+  const [agents, setAgents] = useState<AgentRecord[]>([]);
+  const [createAgentOpen, setCreateAgentOpen] = useState(false);
+  const [newAgentName, setNewAgentName] = useState("");
+  const [newAgentRole, setNewAgentRole] = useState("Developer");
+  const [logsAgentId, setLogsAgentId] = useState<string | null>(null);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
   const [tokens, setTokens] = useState<{ id: string; name: string; role: string; expiry: string; preview: string }[]>([]);
   const [tokenName, setTokenName] = useState("Claude Code");
   const [tokenRole, setTokenRole] = useState("");
@@ -1600,9 +1648,20 @@ export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: s
 
 export function TeamView({ onNotice }: { onNotice: (message: string) => void }) {
   const { t, language } = useI18n();
-  const [activePeople, setActivePeople] = useState([true, true, true, false]);
-  const [memberRoles, setMemberRoles] = useState(["Project admin", "Developer", "QA", "BA"]);
-  const activeCount = activePeople.filter(Boolean).length;
+  const [members, setMembers] = useState(() =>
+    people.map((name, index) => ({
+      name,
+      initials: peopleAvatars[name]?.[0] ?? "TM",
+      color: peopleAvatars[name]?.[1] ?? "avatar-mint",
+      active: index < 3,
+      role: ["Project admin", "Developer", "QA", "BA"][index] ?? "Developer",
+      access: index === 0 ? "Project admin" : "Member",
+    })),
+  );
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteName, setInviteName] = useState("");
+  const [inviteRole, setInviteRole] = useState("Developer");
+  const activeCount = members.filter((m) => m.active).length;
 
   const toggle = (index: number) => {
     const member = members[index];

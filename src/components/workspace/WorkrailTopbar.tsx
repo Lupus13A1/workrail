@@ -20,6 +20,7 @@ import {
   SquareKanban,
   Sun,
   Users,
+  X,
 } from "lucide-react";
 
 import type { Project } from "@/lib/project-dashboard";
@@ -47,7 +48,6 @@ export function ProjectKeyBadge({ project, small = false }: { project: Project; 
 const menuItems: { label: string; icon: ReactNode; target: WorkspaceView | "Projects" | "My work" }[] = [
   { label: "Projects", icon: <SquareKanban size={15} />, target: "Projects" },
   { label: "My work", icon: <ListTodo size={15} />, target: "My work" },
-  { label: "Sales & billing", icon: <WalletCards size={15} />, target: "Sales & Billing" },
   { label: "Manager insights", icon: <Activity size={15} />, target: "Manager Insights" },
   { label: "Project docs & brief", icon: <FileCode2 size={15} />, target: "Project Brief" },
   { label: "Agent & MCP access", icon: <Bot size={15} />, target: "MCP & AI Integration" },

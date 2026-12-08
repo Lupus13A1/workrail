@@ -13,7 +13,9 @@ export class ApiClientError extends Error {
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
-    this.details = details;
+    if (details !== undefined) {
+      this.details = details;
+    }
   }
 }
 
@@ -104,18 +106,20 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
+  const serializedBody: BodyInit | undefined =
+    body === undefined
+      ? undefined
+      : isFormData
+        ? (body as FormData)
+        : typeof body === "string"
+          ? body
+          : JSON.stringify(body);
+
   try {
     const response = await fetch(url, {
       ...rest,
       headers,
-      body:
-        body === undefined
-          ? undefined
-          : isFormData
-            ? (body as FormData)
-            : typeof body === "string"
-              ? body
-              : JSON.stringify(body),
+      ...(serializedBody !== undefined ? { body: serializedBody } : {}),
       signal: rest.signal ?? controller.signal,
     });
 

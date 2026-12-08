@@ -4,15 +4,18 @@ import {
   ChevronDown,
   ChevronRight,
   Columns3,
+  Ellipsis,
   GitBranch,
   Layers3,
   LayoutGrid,
   List,
   ListTodo,
+  Pencil,
   Plus,
   Repeat2,
   Search,
   Star,
+  Trash2,
   X,
 } from "lucide-react";
 
@@ -25,8 +28,9 @@ import {
   type Project,
   type ProjectTemplate,
 } from "@/lib/project-dashboard";
-import { statusClass } from "@/lib/workspace-data";
+import { people, statusClass, type Issue } from "@/lib/workspace-data";
 import { useWorkspaceStore } from "@/lib/workspace-store";
+import { useI18n } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { ProjectKeyBadge } from "@/components/workspace/WorkrailTopbar";
 
@@ -34,10 +38,13 @@ export function ProjectsDashboard({
   projects,
   recentProjectIds,
   myWorkOnly,
-  greeting,
+  greeting: _greeting,
   onOpen,
+  onOpenIssue,
   onCreate,
   onFavorite,
+  onRenameProject,
+  onDeleteProject,
   onToggleMyWork,
 }: {
   projects: Project[];
@@ -45,15 +52,24 @@ export function ProjectsDashboard({
   myWorkOnly: boolean;
   greeting: string;
   onOpen: (project: Project) => void;
+  onOpenIssue?: (project: Project, issue: Issue) => void;
   onCreate: () => void;
   onFavorite: (id: string) => void;
+  onRenameProject?: (projectId: string, nextName: string) => void;
+  onDeleteProject?: (projectId: string) => void;
   onToggleMyWork: () => void;
 }) {
-  const { user, language } = useWorkspaceStore();
+  const { user, getAllIssues } = useWorkspaceStore();
+  const { language, t } = useI18n();
   const [query, setQuery] = useState("");
   const [template, setTemplate] = useState("All board types");
   const [sort, setSort] = useState("Recent activity");
   const [view, setView] = useState<"grid" | "list">("grid");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [myWorkAssignee, setMyWorkAssignee] = useState<string>("All");
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
 
   const localizedGreeting = useMemo(() => {
     const hour = new Date().getHours();
@@ -69,52 +85,74 @@ export function ProjectsDashboard({
     return "Good night";
   }, [language]);
 
-  const availableProjects = myWorkOnly ? projects.filter((project) => project.assignedIssues > 0) : projects;
+  const availableProjects = projects
+    .filter((project) => (!myWorkOnly ? true : project.assignedIssues > 0))
+    .filter((project) => (!favoritesOnly ? true : project.favorite));
+
   const recent = recentProjectIds
     .map((id) => projects.find((project) => project.id === id))
     .filter((project): project is Project => Boolean(project));
+
   const visible = [...availableProjects]
     .filter((project) => `${project.name} ${project.key}`.toLowerCase().includes(query.toLowerCase()))
     .filter((project) => template === "All board types" || project.template === template)
-    .sort((a, b) =>
-      sort === "Project name A–Z"
-        ? a.name.localeCompare(b.name)
-        : sort === "Project name Z–A"
-          ? b.name.localeCompare(a.name)
-          : sort === "Last updated"
-            ? a.updatedAt - b.updatedAt
-            : b.updatedAt - a.updatedAt,
-    );
+    .sort((a, b) => {
+      if (sort === "Project name A–Z") return a.name.localeCompare(b.name);
+      if (sort === "Project name Z–A") return b.name.localeCompare(a.name);
+      if (sort === "Last updated") return a.updatedAt - b.updatedAt;
+      if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+      return b.updatedAt - a.updatedAt;
+    });
 
   const assignedTotal = projects.reduce((sum, project) => sum + project.assignedIssues, 0);
   const activeSprints = projects.filter((project) => project.sprintStatus).length;
+  const favoriteCount = projects.filter((project) => project.favorite).length;
+
+  const allWorkIssues = useMemo(() => {
+    if (!myWorkOnly) return [];
+    return getAllIssues()
+      .filter(({ issue }) => issue.status !== "Done")
+      .filter(({ issue }) => (myWorkAssignee === "All" ? true : issue.assignee === myWorkAssignee))
+      .slice(0, 12);
+  }, [myWorkOnly, myWorkAssignee, getAllIssues]);
 
   return (
     <div className="home-dashboard">
       <section className="home-hero">
         <div className="home-hero-copy">
           <span className="home-eyebrow">{user?.name ? user.name.toUpperCase() : "KITTITEE SITTHISOM"}</span>
-          <h1>{myWorkOnly ? (language === "th" ? "งานของฉัน" : "My work") : `${localizedGreeting}, ${user?.name ? user.name.split(" ")[0] : "KITTITEE"}`}</h1>
+          <h1>
+            {myWorkOnly
+              ? language === "th"
+                ? "งานของฉัน"
+                : "My work"
+              : `${localizedGreeting}, ${user?.name ? user.name.split(" ")[0] : "Kittitee"}`}
+          </h1>
           <p className="home-stats">
             <span>
-              <strong>{projects.length}</strong> {language === "th" ? "โปรเจกต์" : projects.length === 1 ? "project" : "projects"}
+              <strong>{projects.length}</strong>{" "}
+              {language === "th" ? "โปรเจกต์" : projects.length === 1 ? "project" : "projects"}
             </span>
             <span>
-              <strong>{assignedTotal}</strong> {language === "th" ? "งานที่มอบหมายให้คุณ" : `open ${assignedTotal === 1 ? "issue" : "issues"} assigned to you`}
+              <strong>{assignedTotal}</strong>{" "}
+              {language === "th"
+                ? "งานที่มอบหมายให้คุณ"
+                : `open ${assignedTotal === 1 ? "issue" : "issues"} assigned to you`}
             </span>
             <span>
-              <strong>{activeSprints}</strong> {language === "th" ? "สปรินต์ที่กำลังรัน" : `${activeSprints === 1 ? "sprint" : "sprints"} running`}
+              <strong>{activeSprints}</strong>{" "}
+              {language === "th" ? "สปรินต์ที่กำลังรัน" : `${activeSprints === 1 ? "sprint" : "sprints"} running`}
             </span>
           </p>
         </div>
         <button className="home-create" onClick={onCreate}>
-          <Plus size={15} /> {language === "th" ? "สร้างโปรเจกต์" : "Create project"}
+          <Plus size={15} /> {t.dashboard.createProject}
         </button>
       </section>
 
       {recent.length > 0 && (
         <div className="home-recent">
-          <span className="home-label">{language === "th" ? "เปิดล่าสุด" : "RECENTLY OPENED"}</span>
+          <span className="home-label">{t.dashboard.recentlyOpened}</span>
           {recent.map((project) => (
             <button key={project.id} className="home-recent-chip" onClick={() => onOpen(project)}>
               <ProjectKeyBadge project={project} small />
@@ -129,50 +167,136 @@ export function ProjectsDashboard({
           <Search size={15} />
           <input
             aria-label="Search projects"
-            placeholder="Search by name or key..."
+            placeholder={t.dashboard.searchProjects}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
         <label className="home-select">
           <select aria-label="Filter by board type" value={template} onChange={(event) => setTemplate(event.target.value)}>
-            <option>All board types</option>
+            <option value="All board types">{t.dashboard.allBoardTypes}</option>
             {Object.keys(projectTemplates).map((item) => (
-              <option key={item}>{item}</option>
+              <option key={item} value={item}>
+                {item}
+              </option>
             ))}
           </select>
           <ChevronDown size={13} />
         </label>
         <label className="home-select">
           <select aria-label="Sort projects" value={sort} onChange={(event) => setSort(event.target.value)}>
-            <option>Recent activity</option>
-            <option>Last updated</option>
-            <option>Project name A–Z</option>
-            <option>Project name Z–A</option>
+            <option value="Recent activity">{t.dashboard.recentActivity}</option>
+            <option value="Last updated">{t.dashboard.lastUpdated}</option>
+            <option value="Project name A–Z">{t.dashboard.projectNameAZ}</option>
+            <option value="Project name Z–A">{t.dashboard.projectNameZA}</option>
           </select>
           <ChevronDown size={13} />
         </label>
+        <button
+          type="button"
+          className={`home-mywork ${favoritesOnly ? "is-active" : ""}`}
+          aria-pressed={favoritesOnly}
+          onClick={() => setFavoritesOnly(!favoritesOnly)}
+        >
+          <Star size={14} fill={favoritesOnly ? "currentColor" : "none"} />
+          {t.dashboard.favoritesOnly}
+          <span>{favoriteCount}</span>
+        </button>
         <div className="home-view-switch" role="group" aria-label="Project view">
-          <button className={view === "grid" ? "is-active" : ""} title="Grid view" aria-pressed={view === "grid"} onClick={() => setView("grid")}>
+          <button
+            className={view === "grid" ? "is-active" : ""}
+            title="Grid view"
+            aria-pressed={view === "grid"}
+            onClick={() => setView("grid")}
+          >
             <LayoutGrid size={14} />
           </button>
-          <button className={view === "list" ? "is-active" : ""} title="List view" aria-pressed={view === "list"} onClick={() => setView("list")}>
+          <button
+            className={view === "list" ? "is-active" : ""}
+            title="List view"
+            aria-pressed={view === "list"}
+            onClick={() => setView("list")}
+          >
             <List size={14} />
           </button>
         </div>
         <button className={`home-mywork ${myWorkOnly ? "is-active" : ""}`} aria-pressed={myWorkOnly} onClick={onToggleMyWork}>
-          <ListTodo size={15} /> My work <span>{assignedTotal}</span>
+          <ListTodo size={15} /> {t.nav.myWork} <span>{assignedTotal}</span>
         </button>
       </div>
 
+      {myWorkOnly && (
+        <section className="mywork-queue-panel">
+          <div className="mywork-queue-head">
+            <div>
+              <span className="home-label">{t.dashboard.assignedQueue}</span>
+              <span className="home-count">{allWorkIssues.length}</span>
+            </div>
+            <div className="mywork-assignee-pills">
+              <button
+                type="button"
+                className={`filter-chip ${myWorkAssignee === "All" ? "is-active" : ""}`}
+                onClick={() => setMyWorkAssignee("All")}
+              >
+                {t.common.all}
+              </button>
+              {people.map((person) => (
+                <button
+                  key={person}
+                  type="button"
+                  className={`filter-chip ${myWorkAssignee === person ? "is-active" : ""}`}
+                  onClick={() => setMyWorkAssignee(person)}
+                >
+                  {person.split(" ")[0]}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mywork-issue-list">
+            {allWorkIssues.map(({ project, issue }) => (
+              <button
+                key={`${project.id}-${issue.id}`}
+                type="button"
+                className="mywork-issue-row"
+                onClick={() => (onOpenIssue ? onOpenIssue(project, issue) : onOpen(project))}
+              >
+                <ProjectKeyBadge project={project} small />
+                <code className="issue-key">{issue.key}</code>
+                <span className="mywork-issue-title">{issue.title}</span>
+                <span className="soft-pill">
+                  <i className={`status-dot ${statusClass(issue.status)}`} /> {t.board.columnTitles[issue.status] ?? issue.status}
+                </span>
+                <span className="mywork-issue-assignee">{issue.assignee}</span>
+                <ChevronRight size={14} />
+              </button>
+            ))}
+            {allWorkIssues.length === 0 && (
+              <div className="empty-column">
+                {language === "th" ? "ไม่มีงานค้างในตัวกรองนี้" : "No open issues matching this teammate filter."}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
       <div className="home-label home-section-label">
-        {myWorkOnly ? "MY PROJECTS" : "ALL PROJECTS"} <span className="home-count">{visible.length}</span>
+        {myWorkOnly ? t.dashboard.myProjects : t.dashboard.allProjects} <span className="home-count">{visible.length}</span>
       </div>
 
       {visible.length > 0 ? (
         <div className={`home-cards ${view === "list" ? "home-cards-list" : ""}`}>
           {visible.map((project) => (
-            <ProjectCard key={project.id} project={project} onOpen={() => onOpen(project)} onFavorite={() => onFavorite(project.id)} />
+            <ProjectCard
+              key={project.id}
+              project={project}
+              onOpen={() => onOpen(project)}
+              onFavorite={() => onFavorite(project.id)}
+              onRename={() => {
+                setEditingProject(project);
+                setRenameDraft(project.name);
+              }}
+              onDelete={() => setDeleteTarget(project)}
+            />
           ))}
         </div>
       ) : (
@@ -180,26 +304,157 @@ export function ProjectsDashboard({
           <span>
             <Layers3 size={20} />
           </span>
-          <h3>{availableProjects.length === 0 ? (myWorkOnly ? "No assigned projects yet" : "No projects yet") : "No projects match your search"}</h3>
+          <h3>
+            {availableProjects.length === 0
+              ? favoritesOnly
+                ? language === "th"
+                  ? "ยังไม่มีโปรเจกต์ที่ติดดาว"
+                  : "No favorite projects yet"
+                : myWorkOnly
+                  ? language === "th"
+                    ? "ยังไม่มีโปรเจกต์ที่ได้รับมอบหมาย"
+                    : "No assigned projects yet"
+                  : language === "th"
+                    ? "ยังไม่มีโปรเจกต์"
+                    : "No projects yet"
+              : t.dashboard.noProjects}
+          </h3>
           <p>
             {availableProjects.length === 0
-              ? myWorkOnly
-                ? "Projects with your assigned issues will appear here."
-                : "Create a project to start organizing work with your team."
-              : "Try another name, key, or board type."}
+              ? favoritesOnly
+                ? language === "th"
+                  ? "กดรูปดาวบนการ์ดโปรเจกต์เพื่อปักหมุดไว้ที่นี่"
+                  : "Star any project card to pin it to your favorites."
+                : myWorkOnly
+                  ? language === "th"
+                    ? "โปรเจกต์ที่มีงานมอบหมายให้คุณจะแสดงที่นี่"
+                    : "Projects with your assigned issues will appear here."
+                  : language === "th"
+                    ? "สร้างโปรเจกต์เพื่อเริ่มต้นจัดการงานกับทีมของคุณ"
+                    : "Create a project to start organizing work with your team."
+              : language === "th"
+                ? "ลองค้นหาด้วยชื่อ คีย์ หรือประเภทบอร์ดอื่น"
+                : "Try another name, key, or board type."}
           </p>
-          {availableProjects.length === 0 && !myWorkOnly && (
+          {availableProjects.length === 0 && !myWorkOnly && !favoritesOnly && (
             <button className="home-create" onClick={onCreate}>
-              <Plus size={15} /> Create project
+              <Plus size={15} /> {t.dashboard.createProject}
             </button>
           )}
+        </div>
+      )}
+
+      {editingProject && (
+        <div
+          className="modal-scrim"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setEditingProject(null);
+          }}
+        >
+          <form
+            className="create-modal confirm-dialog-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Rename project"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const clean = renameDraft.trim();
+              if (clean && onRenameProject) {
+                onRenameProject(editingProject.id, clean);
+              }
+              setEditingProject(null);
+            }}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">{editingProject.key} · PROJECT SETTINGS</span>
+                <h2>{language === "th" ? "เปลี่ยนชื่อโปรเจกต์" : "Rename project"}</h2>
+              </div>
+              <Button type="button" size="icon" variant="ghost" onClick={() => setEditingProject(null)}>
+                <X size={16} />
+              </Button>
+            </div>
+            <label className="form-label">
+              {language === "th" ? "ชื่อโปรเจกต์" : "Project name"}
+              <input
+                className="cp-input"
+                autoFocus
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                required
+              />
+            </label>
+            <div className="modal-actions">
+              <Button type="button" variant="outline" onClick={() => setEditingProject(null)}>
+                {t.common.cancel}
+              </Button>
+              <Button type="submit" disabled={!renameDraft.trim()}>
+                {t.common.save}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div
+          className="modal-scrim"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setDeleteTarget(null);
+          }}
+        >
+          <div className="create-modal confirm-dialog-modal" role="alertdialog" aria-modal="true">
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">{deleteTarget.key} · DANGER ZONE</span>
+                <h2>{language === "th" ? "ลบโปรเจกต์นี้?" : `Delete ${deleteTarget.name}?`}</h2>
+              </div>
+              <Button type="button" size="icon" variant="ghost" onClick={() => setDeleteTarget(null)}>
+                <X size={16} />
+              </Button>
+            </div>
+            <p className="confirm-dialog-copy">
+              {language === "th"
+                ? `การลบโปรเจกต์ "${deleteTarget.name}" (${deleteTarget.key}) จะนำบอร์ดและงานทั้งหมดในโปรเจกต์นี้ออกจากพื้นที่ทำงาน`
+                : `Deleting "${deleteTarget.name}" (${deleteTarget.key}) removes this board and all its issues from your current workspace.`}
+            </p>
+            <div className="modal-actions">
+              <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+                {t.common.cancel}
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => {
+                  onDeleteProject?.(deleteTarget.id);
+                  setDeleteTarget(null);
+                }}
+              >
+                <Trash2 size={14} /> {t.common.delete}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-function ProjectCard({ project, onOpen, onFavorite }: { project: Project; onOpen: () => void; onFavorite: () => void }) {
+function ProjectCard({
+  project,
+  onOpen,
+  onFavorite,
+  onRename,
+  onDelete,
+}: {
+  project: Project;
+  onOpen: () => void;
+  onFavorite: () => void;
+  onRename: () => void;
+  onDelete: () => void;
+}) {
+  const { language, t } = useI18n();
+  const [menuOpen, setMenuOpen] = useState(false);
   const TemplateIcon = project.template === "Scrum" ? Repeat2 : project.template === "Kanban" ? Columns3 : GitBranch;
 
   return (
@@ -217,24 +472,75 @@ function ProjectCard({ project, onOpen, onFavorite }: { project: Project; onOpen
             </span>
           </span>
         </button>
-        <button
-          className={`home-star ${project.favorite ? "is-favorite" : ""}`}
-          title={project.favorite ? "Remove from favorites" : "Add to favorites"}
-          aria-pressed={project.favorite}
-          onClick={onFavorite}
-        >
-          <Star size={15} fill={project.favorite ? "currentColor" : "none"} />
-        </button>
+        <div className="home-card-actions">
+          <button
+            className={`home-star ${project.favorite ? "is-favorite" : ""}`}
+            title={project.favorite ? "Remove from favorites" : "Add to favorites"}
+            aria-pressed={project.favorite}
+            onClick={onFavorite}
+          >
+            <Star size={15} fill={project.favorite ? "currentColor" : "none"} />
+          </button>
+          <div className="home-card-menu-wrap">
+            <button
+              type="button"
+              className="home-star"
+              title="Project actions"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((v) => !v)}
+            >
+              <Ellipsis size={15} />
+            </button>
+            {menuOpen && (
+              <>
+                <button
+                  className="home-menu-backdrop"
+                  aria-label="Close project menu"
+                  tabIndex={-1}
+                  onClick={() => setMenuOpen(false)}
+                />
+                <div className="home-menu home-card-dropdown" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onRename();
+                    }}
+                  >
+                    <Pencil size={14} />
+                    <span>{language === "th" ? "เปลี่ยนชื่อโปรเจกต์" : "Rename project"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="is-danger"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onDelete();
+                    }}
+                  >
+                    <Trash2 size={14} />
+                    <span>{language === "th" ? "ลบโปรเจกต์" : "Delete project"}</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       </div>
-      {project.template === "Scrum" && <p className="home-card-sprint">{project.sprintStatus ?? "No sprint running"}</p>}
+      {project.template === "Scrum" && (
+        <p className="home-card-sprint">{project.sprintStatus ?? t.dashboard.noSprintRunning}</p>
+      )}
       <button className="home-card-metrics" onClick={onOpen} aria-label={`Open ${project.name}`}>
         <span>
           <strong>{project.openIssues}</strong>
-          <small>Open issues</small>
+          <small>{t.dashboard.openIssues}</small>
         </span>
         <span className={project.assignedIssues > 0 ? "has-assigned" : ""}>
           <strong>{project.assignedIssues}</strong>
-          <small>Assigned to you</small>
+          <small>{t.dashboard.assignedToYou}</small>
         </span>
       </button>
       <span className="home-card-updated">{project.lastUpdated}</span>

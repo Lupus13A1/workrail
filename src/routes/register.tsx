@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { AlertCircle, Check, Circle, Loader2 } from "lucide-react";
 
@@ -33,9 +33,10 @@ function RegisterPage() {
   const [legalNotice, setLegalNotice] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const redirectingToOnboardingRef = useRef(false);
 
   useEffect(() => {
-    if (isAuthReady && isAuthenticated) {
+    if (isAuthReady && isAuthenticated && !redirectingToOnboardingRef.current) {
       void navigate({ to: "/" });
     }
   }, [isAuthReady, isAuthenticated, navigate]);
@@ -90,8 +91,9 @@ function RegisterPage() {
     setSubmitting(true);
     window.setTimeout(() => {
       setSubmitting(false);
+      redirectingToOnboardingRef.current = true;
       login(email, `${firstName} ${lastName}`);
-      void navigate({ to: "/" });
+      void navigate({ to: "/onboarding" });
     }, 550);
   };
 
@@ -101,8 +103,9 @@ function RegisterPage() {
     setGoogleLoading(true);
     window.setTimeout(() => {
       setGoogleLoading(false);
+      redirectingToOnboardingRef.current = true;
       login("kittitee@northstar.studio", "Kittitee Sitthisom");
-      void navigate({ to: "/" });
+      void navigate({ to: "/onboarding" });
     }, 550);
   };
 

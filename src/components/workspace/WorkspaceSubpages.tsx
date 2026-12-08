@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useI18n } from "@/lib/i18n";
 import {
   AlignLeft,
@@ -9,27 +9,36 @@ import {
   ChevronDown,
   ChevronRight,
   Clock3,
-  Code2,
   Download,
   Ellipsis,
   FileCode2,
   FileText,
   Filter,
+  History,
+  KeyRound,
   Layers3,
+  Loader2,
   LockKeyhole,
   Plus,
   Send,
   ShieldCheck,
   Sparkles,
+  Trash2,
+  X,
 } from "lucide-react";
 
 import { columns, people, peopleAvatars, statusClass, type Issue } from "@/lib/workspace-data";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SectionHeading } from "@/components/workspace/BoardViews";
+import { markdownToHtml } from "@/components/workspace/RichTextEditor";
+import { runWorkrailAi } from "@/lib/ai-service";
+import { useWorkspaceStore } from "@/lib/workspace-store";
 
 export function BriefView({ onCopy }: { onCopy: (text: string, message?: string) => void }) {
   const { t, language } = useI18n();
+  const { sessionAiKey } = useWorkspaceStore();
+  const [aiImproving, setAiImproving] = useState(false);
   const [docKind, setDocKind] = useState<"brief" | "notes" | "handoffs">("brief");
   const [editMode, setEditMode] = useState<"edit" | "preview">("edit");
   const [briefMarkdown, setBriefMarkdown] = useState(
@@ -95,6 +104,38 @@ export function BriefView({ onCopy }: { onCopy: (text: string, message?: string)
         }
         action={
           <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            {docKind !== "handoffs" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="ai-assist-btn"
+                disabled={aiImproving}
+                onClick={async () => {
+                  setAiImproving(true);
+                  const res = await runWorkrailAi({
+                    task: "brief_improve",
+                    prompt: activeMarkdown,
+                    language,
+                    ...(sessionAiKey ? { customApiKey: sessionAiKey } : {}),
+                  });
+                  setAiImproving(false);
+                  setActiveMarkdown(res.text);
+                  onCopy(
+                    docKind,
+                    res.provider === "gemini"
+                      ? language === "th"
+                        ? "ปรับปรุงเอกสารด้วย Gemini AI แล้ว"
+                        : "Improved doc with Gemini AI"
+                      : language === "th"
+                        ? "ปรับปรุงเอกสารด้วย AI Assistant แล้ว"
+                        : "Improved doc with AI Assistant",
+                  );
+                }}
+              >
+                {aiImproving ? <Loader2 size={14} className="auth-v2-spin" /> : <Sparkles size={14} />}
+                {language === "th" ? "AI ปรับปรุงเอกสาร" : "AI Improve"}
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={copyAiContext}>
               <Sparkles size={14} /> {language === "th" ? "คัดลอกบริบทสำหรับ AI" : "Copy context for AI"}
             </Button>
@@ -199,9 +240,10 @@ export function BriefView({ onCopy }: { onCopy: (text: string, message?: string)
               spellCheck={false}
             />
           ) : (
-            <pre className="markdown-editor" style={{ whiteSpace: "pre-wrap", fontFamily: "inherit" }}>
-              {briefMarkdown}
-            </pre>
+            <div
+              className="markdown-editor rte-rendered-content"
+              dangerouslySetInnerHTML={{ __html: markdownToHtml(briefMarkdown) }}
+            />
           )}
         </>
       )}
@@ -254,9 +296,10 @@ export function BriefView({ onCopy }: { onCopy: (text: string, message?: string)
               spellCheck={false}
             />
           ) : (
-            <pre className="markdown-editor" style={{ whiteSpace: "pre-wrap", fontFamily: "inherit" }}>
-              {notesMarkdown}
-            </pre>
+            <div
+              className="markdown-editor rte-rendered-content"
+              dangerouslySetInnerHTML={{ __html: markdownToHtml(notesMarkdown) }}
+            />
           )}
         </>
       )}
@@ -408,36 +451,102 @@ export function InsightsView({ issues, onOpen }: { issues: Issue[]; onOpen: (id:
         title={t.subpages.insights.title}
         description={t.subpages.insights.description}
         action={
-          <Button variant="outline" size="sm">
-            <CalendarDays size={14} /> This week <ChevronDown size={13} />
-          </Button>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            {projects && projects.length > 0 && (
+              <select
+                className="cp-input"
+                style={{ height: "32px", fontSize: "12px", width: "160px" }}
+                aria-label="Filter insights by project"
+                value={scopeProjectId}
+                onChange={(e) => setScopeProjectId(e.target.value)}
+              >
+                <option value="all">{language === "th" ? "ทุกโปรเจกต์" : "All projects"}</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.key} · {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setTimeframe((curr) => (curr === "week" ? "month" : "week"))}
+            >
+              <CalendarDays size={14} />{" "}
+              {timeframe === "week"
+                ? language === "th"
+                  ? "สัปดาห์นี้"
+                  : "This week"
+                : language === "th"
+                  ? "30 วันล่าสุด"
+                  : "Last 30 days"}{" "}
+              <ChevronDown size={13} />
+            </Button>
+          </div>
         }
       />
       <div className="insight-summary">
         <div className="summary-icon">
           <Sparkles size={18} />
         </div>
-        <div>
+        <div style={{ flex: 1 }}>
           <span>{t.subpages.insights.weeklySummary}</span>
           <p>
-            Your team shipped {done} updates this week. Checkout improvements are moving steadily, while two reviews are ready for a QA hand-off.
+            {aiSummaryText ||
+              `Your team shipped ${done * multiplier} updates ${timeframe === "week" ? "this week" : "this month"} (${aiCount} AI-assisted), with ${inReviewEntries.length} items ready for review or QA hand-off.`}
           </p>
         </div>
-        <Button size="icon" variant="ghost" title="Summary options">
-          <Ellipsis size={18} />
+        <Button
+          size="sm"
+          variant="outline"
+          className="ai-assist-btn"
+          disabled={aiSummarizing}
+          onClick={async () => {
+            setAiSummarizing(true);
+            const summaryInput = `Total issues: ${scopedIssues.length}, Done: ${done}, In Review/UAT: ${inReviewEntries.length}, AI-assisted: ${aiCount}. Key items: ${scopedIssues
+              .slice(0, 6)
+              .map((i) => `${i.key} (${i.status}): ${i.title}`)
+              .join("; ")}`;
+            const res = await runWorkrailAi({
+              task: "insights_summary",
+              prompt: summaryInput,
+              language,
+              ...(sessionAiKey ? { customApiKey: sessionAiKey } : {}),
+            });
+            setAiSummarizing(false);
+            setAiSummaryText(res.text);
+          }}
+        >
+          {aiSummarizing ? <Loader2 size={13} className="auth-v2-spin" /> : <Sparkles size={13} />}
+          {language === "th" ? "AI สรุปใหม่" : "Regenerate AI"}
         </Button>
       </div>
       <div className="metric-grid">
-        <MetricCard label={t.subpages.insights.avgCycleTime} value="3.2" unit="days" trend="↓ 0.6 days" trendText="vs. last week" icon={<Clock3 size={18} />} />
+        <MetricCard
+          label={t.subpages.insights.avgCycleTime}
+          value={avgCycle}
+          unit="days"
+          trend="↓ 0.6 days"
+          trendText="vs. prior period"
+          icon={<Clock3 size={18} />}
+        />
         <MetricCard
           label={t.subpages.insights.issuesCompleted}
-          value={String(done).padStart(2, "0")}
-          unit="this week"
+          value={String(done * multiplier).padStart(2, "0")}
+          unit={timeframe === "week" ? "this week" : "this month"}
           trend="↑ 18%"
-          trendText="vs. last week"
+          trendText="vs. prior period"
           icon={<CheckCheck size={18} />}
         />
-        <MetricCard label={t.subpages.insights.activeInReview} value="02" unit="issues" trend="1 ready for QA" trendText="" icon={<Layers3 size={18} />} />
+        <MetricCard
+          label={t.subpages.insights.activeInReview}
+          value={String(inReviewEntries.length).padStart(2, "0")}
+          unit="issues"
+          trend={`${inReviewEntries.filter((e) => e.issue.status === "Testing (UAT)").length} in UAT`}
+          trendText=""
+          icon={<Layers3 size={18} />}
+        />
       </div>
       <div className="charts-grid">
         <div className="chart-panel">
@@ -447,11 +556,12 @@ export function InsightsView({ issues, onOpen }: { issues: Issue[]; onOpen: (id:
               <h3>Work completed</h3>
             </div>
             <span className="chart-legend">
-              <i /> Issues / week
+              <i /> Issues / {timeframe === "week" ? "day" : "week"}
             </span>
           </div>
           <div className="chart-plot">
             <div className="chart-axis">
+              <span>10</span>
               <span>8</span>
               <span>6</span>
               <span>4</span>
@@ -459,7 +569,7 @@ export function InsightsView({ issues, onOpen }: { issues: Issue[]; onOpen: (id:
               <span>0</span>
             </div>
             <div className="bar-chart">
-              {([[3, 4], [5, 7], [3, 5], [6, 8], [4, 7], [5, 6], [7, 8]] as const).map((pair, index) => (
+              {barPairs.map((pair, index) => (
                 <div key={index} className="bar-group">
                   <div style={{ height: `${pair[0] * 10}%` }} />
                   <div style={{ height: `${pair[1] * 10}%` }} />
@@ -472,16 +582,20 @@ export function InsightsView({ issues, onOpen }: { issues: Issue[]; onOpen: (id:
         <div className="chart-panel cycle-panel">
           <span className="eyebrow">{t.subpages.insights.workInProgress}</span>
           <h3>Flow by status</h3>
-          {columns.slice(0, 4).map((column) => (
-            <div className="flow-line" key={column}>
-              <span className={`status-dot ${statusClass(column)}`} />
-              {column}
-              <span className="flow-track">
-                <i style={{ width: `${Math.max(18, issues.filter((issue) => issue.status === column).length * 18)}%` }} />
-              </span>
-              <strong>{issues.filter((issue) => issue.status === column).length}</strong>
-            </div>
-          ))}
+          {columns.slice(0, 5).map((column) => {
+            const count = scopedIssues.filter((issue) => issue.status === column).length;
+            const pct = scopedIssues.length > 0 ? Math.max(8, Math.round((count / scopedIssues.length) * 100)) : 8;
+            return (
+              <div className="flow-line" key={column}>
+                <span className={`status-dot ${statusClass(column)}`} />
+                {column}
+                <span className="flow-track">
+                  <i style={{ width: `${pct}%` }} />
+                </span>
+                <strong>{count}</strong>
+              </div>
+            );
+          })}
         </div>
       </div>
       <div className="flagged-panel">
@@ -490,19 +604,24 @@ export function InsightsView({ issues, onOpen }: { issues: Issue[]; onOpen: (id:
             <span className="eyebrow">{t.subpages.insights.needsAttention}</span>
             <h3>Review & QA hand-off</h3>
           </div>
-          <span className="soft-pill warning-pill">2 flagged</span>
+          <span className="soft-pill warning-pill">{inReviewEntries.length} flagged</span>
         </div>
-        {issues
-          .filter((issue) => issue.status === "In Review")
-          .map((issue) => (
-            <button className="flagged-row" key={issue.id} onClick={() => onOpen(issue.id)}>
-              <span className="flag-indicator" />
-              <span className="issue-key">{issue.key}</span>
-              <span>{issue.title}</span>
-              <span className="warning-label">Awaiting review</span>
-              <ChevronRight size={16} />
-            </button>
-          ))}
+        {inReviewEntries.map(({ project, issue }) => (
+          <button
+            className="flagged-row"
+            key={`${project?.id ?? "p"}-${issue.id}`}
+            onClick={() => onOpen(issue.id, project?.id)}
+          >
+            <span className="flag-indicator" />
+            <span className="issue-key">{issue.key}</span>
+            <span>{issue.title}</span>
+            <span className="warning-label">{issue.status}</span>
+            <ChevronRight size={16} />
+          </button>
+        ))}
+        {inReviewEntries.length === 0 && (
+          <div className="empty-column">No items currently awaiting review or QA hand-off.</div>
+        )}
       </div>
     </div>
   );
@@ -665,6 +784,14 @@ const MCP_TOOLS: ToolItem[] = [
 
 const CORE_TOOLS_KB = 92; // Base core issues/projects tools so 92 + 112 = 204 KB full
 
+type AgentRecord = {
+  id: string;
+  name: string;
+  role: string;
+  paused: boolean;
+  runs: { id: string; action: string; time: string; status: "ok" | "blocked" }[];
+};
+
 export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: string) => void }) {
   const { t, language } = useI18n();
   const [agents, setAgents] = useState<{ id: string; name: string; role: string; paused: boolean }[]>([]);
@@ -761,15 +888,20 @@ export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: s
   const currentClient = clientCommands[aiClient] ?? clientCommands["Claude Code"]!;
 
   const handleCreateAgent = () => {
-    const nextNum = agents.length + 1;
-    const created = {
+    const cleanName = newAgentName.trim() || `release-agent-${agents.length + 1}`;
+    const created: AgentRecord = {
       id: `agent-${Date.now()}`,
-      name: `release-agent-${nextNum}`,
-      role: "Developer",
+      name: cleanName.toLowerCase().replace(/\s+/g, "-"),
+      role: newAgentRole,
       paused: false,
+      runs: [
+        { id: "r-1", action: "get_workspace_brief() → loaded docs/brief.md", time: "Just now", status: "ok" },
+      ],
     };
     setAgents((prev) => [...prev, created]);
-    onCopy(created.name, `Created agent ${created.name}`);
+    setNewAgentName("");
+    setCreateAgentOpen(false);
+    onCopy(created.name, `Created agent ${created.name} (${created.role})`);
   };
 
   const handleCreateToken = () => {
@@ -797,10 +929,15 @@ export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: s
         name: `${appName.toLowerCase()}-agent`,
         role: "Admin",
         paused: false,
+        runs: [
+          { id: "r-oauth", action: `Converted OAuth app ${appName} to agent account`, time: "Just now", status: "ok" },
+        ],
       },
     ]);
     onCopy(`${appName.toLowerCase()}-agent`, `Converted ${appName} to an agent account`);
   };
+
+  const activeLogsAgent = agents.find((a) => a.id === logsAgentId) ?? null;
 
   return (
     <div className="agent-mcp-page">
@@ -824,7 +961,14 @@ export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: s
               </p>
 
               <div className="am-btn-row">
-                <button type="button" className="am-lime-btn" onClick={handleCreateAgent}>
+                <button
+                  type="button"
+                  className="am-lime-btn"
+                  onClick={() => {
+                    setNewAgentName(`release-agent-${agents.length + 1}`);
+                    setCreateAgentOpen(true);
+                  }}
+                >
                   <Plus size={15} /> {t.subpages.mcp.createAgent}
                 </button>
                 {agents.length > 0 && (
@@ -846,7 +990,7 @@ export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: s
                 <button
                   type="button"
                   className="am-outline-btn"
-                  onClick={() => onCopy("Manage all company agents", "Opened company agents directory")}
+                  onClick={() => setDirectoryOpen(true)}
                 >
                   <Sparkles size={14} /> {language === "th" ? "จัดการ Agents ทั้งหมด" : "Manage all company agents"}
                 </button>
@@ -869,9 +1013,16 @@ export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: s
                       <div className="am-list-main">
                         <strong>{ag.name}</strong>
                         <span className="am-role-tag">{ag.role}</span>
-                        <small>{ag.paused ? "Paused" : "Active · 0 runs today"}</small>
+                        <small>{ag.paused ? "Paused" : `Active · ${ag.runs.length} run(s)`}</small>
                       </div>
                       <div className="am-row-actions">
+                        <button
+                          type="button"
+                          className="am-outline-btn am-btn-xs"
+                          onClick={() => setLogsAgentId(ag.id)}
+                        >
+                          <History size={12} /> Logs
+                        </button>
                         <button
                           type="button"
                           className="am-outline-btn am-btn-xs"
@@ -882,6 +1033,14 @@ export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: s
                           }
                         >
                           {ag.paused ? "Resume" : "Pause"}
+                        </button>
+                        <button
+                          type="button"
+                          className="am-danger-btn am-btn-xs"
+                          title={`Delete ${ag.name}`}
+                          onClick={() => setAgents((prev) => prev.filter((item) => item.id !== ag.id))}
+                        >
+                          <Trash2 size={12} />
                         </button>
                       </div>
                     </div>
@@ -954,7 +1113,13 @@ export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: s
                             setTokens((prev) => prev.filter((item) => item.id !== tok.id));
                             setAgents((prev) => [
                               ...prev,
-                              { id: `agent-${Date.now()}`, name: tok.name.toLowerCase().replace(/\s+/g, "-"), role: tok.role, paused: false },
+                              {
+                                id: `agent-${Date.now()}`,
+                                name: tok.name.toLowerCase().replace(/\s+/g, "-"),
+                                role: tok.role,
+                                paused: false,
+                                runs: [{ id: "r-tok", action: "Migrated from PAT", time: "Just now", status: "ok" }],
+                              },
                             ]);
                           }}
                         >
@@ -1045,6 +1210,64 @@ export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: s
 
           {/* RIGHT COLUMN */}
           <div className="agent-mcp-col">
+            {/* AI PROVIDER & API KEY CARD */}
+            <section className="am-card">
+              <div className="am-card-head-row">
+                <h2 className="am-card-title">
+                  {language === "th" ? "ผู้ช่วย AI (Gemini API)" : "Built-in AI Assistant (Gemini)"}
+                </h2>
+                <span className="am-cyan-badge">
+                  {sessionAiKey ? "Session key active" : "Server .env.local"}
+                </span>
+              </div>
+              <p className="am-card-desc">
+                {language === "th"
+                  ? "ใช้งานได้ใน Issue Drawer (ร่างรายละเอียด & แนะนำ Subtasks), Project Brief และ Manager Insights โดยเก็บคีย์ฝั่งเซิร์ฟเวอร์อย่างปลอดภัย"
+                  : "Powers AI Draft & Subtask suggestions in Issue Drawer, Brief polish, and Insights summaries via server-side proxy."}
+              </p>
+              <div className="am-ai-key-row">
+                <label style={{ flex: 1, display: "grid", gap: "4px", fontSize: "12px" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", opacity: 0.8 }}>
+                    <KeyRound size={12} />{" "}
+                    {language === "th" ? "กำหนด API Key เฉพาะเซสชันนี้ (ไม่บังคับ)" : "Optional session API key override"}
+                  </span>
+                  <input
+                    type="password"
+                    className="am-input"
+                    value={sessionAiKey}
+                    onChange={(e) => setSessionAiKey(e.target.value)}
+                    placeholder={language === "th" ? "ใช้คีย์จาก .env.local เป็นค่าเริ่มต้น" : "Uses server .env.local key by default"}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="am-lime-btn"
+                  disabled={testingAi}
+                  onClick={async () => {
+                    setTestingAi(true);
+                    setAiTestResult("");
+                    const res = await runWorkrailAi({
+                      task: "test_connection",
+                      prompt: "Hello Workrail",
+                      language,
+                      ...(sessionAiKey.trim() ? { customApiKey: sessionAiKey.trim() } : {}),
+                    });
+                    setTestingAi(false);
+                    const msg =
+                      res.provider === "gemini"
+                        ? `✓ Connected (${res.model}): ${res.text}`
+                        : `Fallback (${res.model})${res.error ? ` — ${res.error}` : ""}`;
+                    setAiTestResult(msg);
+                    onCopy("ai-test", res.provider === "gemini" ? "Gemini API connected" : "AI fallback ready");
+                  }}
+                >
+                  {testingAi ? <Loader2 size={14} className="auth-v2-spin" /> : <Sparkles size={14} />}
+                  {language === "th" ? "ทดสอบเชื่อมต่อ AI" : "Test AI"}
+                </button>
+              </div>
+              {aiTestResult && <p className="onboarding-ai-status">{aiTestResult}</p>}
+            </section>
+
             {/* CONNECT AN AI AGENT CARD */}
             <section className="am-card">
               <div className="am-card-head-row">
@@ -1240,6 +1463,137 @@ export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: s
           </div>
         </div>
       </div>
+
+      {createAgentOpen && (
+        <div
+          className="modal-scrim"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setCreateAgentOpen(false);
+          }}
+        >
+          <form
+            className="create-modal confirm-dialog-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Create agent account"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleCreateAgent();
+            }}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">MY AGENTS</span>
+                <h2>{t.subpages.mcp.createAgent}</h2>
+              </div>
+              <Button type="button" size="icon" variant="ghost" onClick={() => setCreateAgentOpen(false)}>
+                <X size={16} />
+              </Button>
+            </div>
+            <label className="form-label">
+              Agent name
+              <input
+                className="cp-input"
+                autoFocus
+                placeholder="e.g. qa-review-bot"
+                value={newAgentName}
+                onChange={(e) => setNewAgentName(e.target.value)}
+                required
+              />
+            </label>
+            <label className="form-label">
+              Role lane
+              <select className="cp-input" value={newAgentRole} onChange={(e) => setNewAgentRole(e.target.value)}>
+                <option value="Developer">Developer</option>
+                <option value="QA">QA</option>
+                <option value="BA">BA</option>
+                <option value="DevOps">DevOps</option>
+                <option value="Admin">Admin</option>
+              </select>
+            </label>
+            <div className="modal-actions">
+              <Button type="button" variant="outline" onClick={() => setCreateAgentOpen(false)}>
+                {t.common.cancel}
+              </Button>
+              <Button type="submit">{t.common.create}</Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {activeLogsAgent && (
+        <div
+          className="modal-scrim"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setLogsAgentId(null);
+          }}
+        >
+          <div className="create-modal sprints-modal" role="dialog" aria-modal="true" aria-label="Agent run logs">
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">AGENT RUN LOGS · {activeLogsAgent.role}</span>
+                <h2>{activeLogsAgent.name}</h2>
+              </div>
+              <Button type="button" size="icon" variant="ghost" onClick={() => setLogsAgentId(null)}>
+                <X size={16} />
+              </Button>
+            </div>
+            <div className="drawer-linked-list">
+              {activeLogsAgent.runs.map((run) => (
+                <div key={run.id} className="drawer-linked-row">
+                  <code>{run.status.toUpperCase()}</code>
+                  <span>{run.action}</span>
+                  <small>{run.time}</small>
+                </div>
+              ))}
+            </div>
+            <div className="modal-actions">
+              <Button type="button" onClick={() => setLogsAgentId(null)}>
+                {t.common.close}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {directoryOpen && (
+        <div
+          className="modal-scrim"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setDirectoryOpen(false);
+          }}
+        >
+          <div className="create-modal sprints-modal" role="dialog" aria-modal="true" aria-label="Company agents directory">
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">COMPANY AGENT DIRECTORY</span>
+                <h2>{language === "th" ? "Agents ทั้งหมดในบริษัท" : "All company agents"}</h2>
+              </div>
+              <Button type="button" size="icon" variant="ghost" onClick={() => setDirectoryOpen(false)}>
+                <X size={16} />
+              </Button>
+            </div>
+            <div className="drawer-linked-list">
+              {agents.length === 0 ? (
+                <div className="sprints-empty-box">No custom agent accounts created yet.</div>
+              ) : (
+                agents.map((ag) => (
+                  <div key={ag.id} className="drawer-linked-row">
+                    <code>{ag.role}</code>
+                    <span>{ag.name}</span>
+                    <small>{ag.paused ? "Paused" : "Active"}</small>
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="modal-actions">
+              <Button type="button" onClick={() => setDirectoryOpen(false)}>
+                {t.common.close}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -1251,13 +1605,14 @@ export function TeamView({ onNotice }: { onNotice: (message: string) => void }) 
   const activeCount = activePeople.filter(Boolean).length;
 
   const toggle = (index: number) => {
-    const person = people[index] ?? "Team member";
-    const next = !activePeople[index];
-    if (!next && !window.confirm(`Suspend ${person}? Their issues, comments, and Markdown records remain preserved.`)) {
+    const member = members[index];
+    if (!member) return;
+    const next = !member.active;
+    if (!next && !window.confirm(`Suspend ${member.name}? Their issues, comments, and Markdown records remain preserved.`)) {
       return;
     }
-    setActivePeople((current) => current.map((active, personIndex) => (personIndex === index ? next : active)));
-    onNotice(next ? `${person} is active again` : `${person} suspended`);
+    setMembers((current) => current.map((m, idx) => (idx === index ? { ...m, active: next } : m)));
+    onNotice(next ? `${member.name} is active again` : `${member.name} suspended`);
   };
 
   return (
@@ -1271,7 +1626,7 @@ export function TeamView({ onNotice }: { onNotice: (message: string) => void }) 
             : "Manage workspace users, default role lanes (Developer, QA, BA, Project admin), and account status."
         }
         action={
-          <Button size="sm" variant="outline" onClick={() => onNotice("Invite link copied")}>
+          <Button size="sm" variant="outline" onClick={() => setInviteOpen(true)}>
             <Plus size={15} /> {language === "th" ? "เชิญผู้ใช้" : "Invite user"}
           </Button>
         }
@@ -1282,7 +1637,9 @@ export function TeamView({ onNotice }: { onNotice: (message: string) => void }) 
           <strong>
             {activeCount} <small>{language === "th" ? "คน" : "users"}</small>
           </strong>
-          <p>{people.length} {language === "th" ? "ผู้ใช้ที่ลงทะเบียนทั้งหมด" : "total registered users"}</p>
+          <p>
+            {members.length} {language === "th" ? "ผู้ใช้ที่ลงทะเบียนทั้งหมด" : "total registered users"}
+          </p>
         </div>
         <div className="billing-card">
           <span>{t.subpages.team.connectedAgents}</span>
@@ -1333,23 +1690,23 @@ export function TeamView({ onNotice }: { onNotice: (message: string) => void }) 
             <span>ACCESS</span>
             <span>STATUS</span>
           </div>
-          {people.map((person, index) => (
-            <div className="member-table-row" key={person}>
+          {members.map((member, index) => (
+            <div className="member-table-row" key={`${member.name}-${index}`}>
               <span className="member-name">
-                <span className={`avatar ${peopleAvatars[person]?.[1]}`}>{peopleAvatars[person]?.[0]}</span>
-                <strong>{person}</strong>
+                <span className={`avatar ${member.color}`}>{member.initials}</span>
+                <strong>{member.name}</strong>
                 {index === 0 && <span className="you-badge">YOU</span>}
               </span>
               <span>
                 <select
                   className="cp-input"
                   style={{ height: "30px", fontSize: "12px", width: "145px" }}
-                  value={memberRoles[index] ?? "Developer"}
-                  aria-label={`Role for ${person}`}
+                  value={member.role}
+                  aria-label={`Role for ${member.name}`}
                   onChange={(e) => {
                     const nextRole = e.target.value;
-                    setMemberRoles((prev) => prev.map((r, i) => (i === index ? nextRole : r)));
-                    onNotice(`Updated ${person} role to ${nextRole}`);
+                    setMembers((prev) => prev.map((m, i) => (i === index ? { ...m, role: nextRole } : m)));
+                    onNotice(`Updated ${member.name} role to ${nextRole}`);
                   }}
                 >
                   <option value="Project admin">Project admin</option>
@@ -1360,19 +1717,19 @@ export function TeamView({ onNotice }: { onNotice: (message: string) => void }) 
                   <option value="Viewer">Viewer</option>
                 </select>
               </span>
-              <span>{index === 0 ? "Project admin" : "Member"}</span>
+              <span>{member.access}</span>
               <span className="seat-toggle-cell">
                 <button
-                  className={`seat-toggle ${activePeople[index] ? "is-on" : ""}`}
+                  className={`seat-toggle ${member.active ? "is-on" : ""}`}
                   role="switch"
-                  aria-checked={activePeople[index]}
-                  aria-label={`${activePeople[index] ? "Suspend" : "Activate"} ${person}`}
+                  aria-checked={member.active}
+                  aria-label={`${member.active ? "Suspend" : "Activate"} ${member.name}`}
                   onClick={() => toggle(index)}
                 >
                   <i />
                 </button>
-                <span className={activePeople[index] ? "seat-active-label" : "seat-suspended-label"}>
-                  {activePeople[index] ? "Active" : "Suspended"}
+                <span className={member.active ? "seat-active-label" : "seat-suspended-label"}>
+                  {member.active ? "Active" : "Suspended"}
                 </span>
               </span>
             </div>
@@ -1382,6 +1739,84 @@ export function TeamView({ onNotice }: { onNotice: (message: string) => void }) 
           <LockKeyhole size={13} /> If an owner is suspended, their connected AI agents pause automatically (`403 agent_paused`). All existing work and Markdown records are preserved.
         </p>
       </div>
+
+      {inviteOpen && (
+        <div
+          className="modal-scrim"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setInviteOpen(false);
+          }}
+        >
+          <form
+            className="create-modal confirm-dialog-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Invite user"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const clean = inviteName.trim();
+              if (!clean) return;
+              const initials = clean
+                .split(/\s+/)
+                .map((w) => w[0]?.toUpperCase() ?? "")
+                .slice(0, 2)
+                .join("");
+              setMembers((prev) => [
+                ...prev,
+                {
+                  name: clean,
+                  initials: initials || "TM",
+                  color: "avatar-mint",
+                  active: true,
+                  role: inviteRole,
+                  access: inviteRole === "Project admin" ? "Project admin" : "Member",
+                },
+              ]);
+              setInviteName("");
+              setInviteOpen(false);
+              onNotice(`Invited ${clean} as ${inviteRole}`);
+            }}
+          >
+            <div className="modal-header">
+              <div>
+                <span className="eyebrow">USER & ROLE MANAGEMENT</span>
+                <h2>{language === "th" ? "เชิญสมาชิกใหม่" : "Invite teammate"}</h2>
+              </div>
+              <Button type="button" size="icon" variant="ghost" onClick={() => setInviteOpen(false)}>
+                <X size={16} />
+              </Button>
+            </div>
+            <label className="form-label">
+              Full name
+              <input
+                className="cp-input"
+                autoFocus
+                placeholder="e.g. Pimchanok Wong"
+                value={inviteName}
+                onChange={(e) => setInviteName(e.target.value)}
+                required
+              />
+            </label>
+            <label className="form-label">
+              Default role lane
+              <select className="cp-input" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)}>
+                <option value="Developer">Developer</option>
+                <option value="QA">QA</option>
+                <option value="BA">BA</option>
+                <option value="DevOps">DevOps</option>
+                <option value="Project admin">Project admin</option>
+                <option value="Viewer">Viewer</option>
+              </select>
+            </label>
+            <div className="modal-actions">
+              <Button type="button" variant="outline" onClick={() => setInviteOpen(false)}>
+                {t.common.cancel}
+              </Button>
+              <Button type="submit">{language === "th" ? "ส่งคำเชิญ" : "Send invite"}</Button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

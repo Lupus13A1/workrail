@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/lib/i18n";
 import {
   Activity,
@@ -18,6 +18,7 @@ import {
   Link2,
   List,
   ListOrdered,
+  Loader2,
   Maximize2,
   MessageSquare,
   Minimize2,
@@ -49,10 +50,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { RichTextEditor, markdownToHtml } from "@/components/workspace/RichTextEditor";
+import { runWorkrailAi } from "@/lib/ai-service";
+import { useWorkspaceStore } from "@/lib/workspace-store";
 
 export function GlobalSearchModal({
   projects,
   issues,
+  issueProjects,
   onClose,
   onOpenProject,
   onOpenIssue,
@@ -60,29 +64,23 @@ export function GlobalSearchModal({
 }: {
   projects: Project[];
   issues: Issue[];
+  issueProjects?: Record<string, Project>;
   onClose: () => void;
   onOpenProject: (project: Project) => void;
-  onOpenIssue: (id: string) => void;
+  onOpenIssue: (id: string, project?: Project) => void;
   onNavigate: (target: WorkspaceView) => void;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
-
-  useEffect(() => {
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onEscape);
-    return () => window.removeEventListener("keydown", onEscape);
-  }, [onClose]);
+  const [activeIndex, setActiveIndex] = useState(0);
 
   const normalized = query.trim().toLowerCase();
   const matchingProjects = projects
     .filter((project) => !normalized || `${project.name} ${project.key}`.toLowerCase().includes(normalized))
     .slice(0, 5);
   const matchingIssues = issues
-    .filter((issue) => !normalized || `${issue.key} ${issue.title} ${issue.assignee}`.toLowerCase().includes(normalized))
-    .slice(0, 5);
+    .filter((issue) => !normalized || `${issue.key} ${issue.title} ${issue.assignee} ${issue.tags.join(" ")}`.toLowerCase().includes(normalized))
+    .slice(0, 6);
   const pages = (
     [
       { title: "Projects", icon: <SquareKanban size={14} />, target: "Board" },
@@ -94,6 +92,42 @@ export function GlobalSearchModal({
       { title: "Users & Members", icon: <Sparkles size={14} />, target: "Users & Members" },
     ] satisfies { title: string; icon: ReactNode; target: WorkspaceView }[]
   ).filter((page) => !normalized || page.title.toLowerCase().includes(normalized));
+
+  const flatActions: (() => void)[] = [
+    ...matchingProjects.map((project) => () => onOpenProject(project)),
+    ...matchingIssues.map((issue) => () => onOpenIssue(issue.id, issueProjects?.[issue.id])),
+    ...pages.map((page) => () => onNavigate(page.target)),
+  ];
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      } else if (event.key === "ArrowDown") {
+        if (flatActions.length > 0) {
+          event.preventDefault();
+          setActiveIndex((prev) => (prev + 1) % flatActions.length);
+        }
+      } else if (event.key === "ArrowUp") {
+        if (flatActions.length > 0) {
+          event.preventDefault();
+          setActiveIndex((prev) => (prev - 1 + flatActions.length) % flatActions.length);
+        }
+      } else if (event.key === "Enter") {
+        const action = flatActions[activeIndex];
+        if (action) {
+          event.preventDefault();
+          action();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   return (
     <div
@@ -118,8 +152,13 @@ export function GlobalSearchModal({
           {matchingProjects.length > 0 && (
             <div>
               <span className="search-group-label">{t.modals.searchSectionProjects}</span>
-              {matchingProjects.map((project) => (
-                <button key={project.id} onClick={() => onOpenProject(project)}>
+              {matchingProjects.map((project, idx) => (
+                <button
+                  key={project.id}
+                  className={activeIndex === idx ? "is-highlighted" : ""}
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={() => onOpenProject(project)}
+                >
                   <span className={`project-symbol ${project.color}`}>{project.name.slice(0, 1)}</span>
                   <span>
                     <strong>{project.name}</strong>
@@ -135,34 +174,52 @@ export function GlobalSearchModal({
           {matchingIssues.length > 0 && (
             <div>
               <span className="search-group-label">{t.modals.searchSectionIssues}</span>
-              {matchingIssues.map((issue) => (
-                <button key={issue.id} onClick={() => onOpenIssue(issue.id)}>
-                  <span className={`type-icon type-${issue.type.toLowerCase()}`}>
-                    {issue.type === "Bug" ? "◆" : issue.type === "Feature" ? "✦" : "≡"}
-                  </span>
-                  <span>
-                    <strong>{issue.title}</strong>
-                    <small>
-                      {issue.key} · {issue.status} · {issue.assignee}
-                    </small>
-                  </span>
-                  <ChevronRight size={14} />
-                </button>
-              ))}
+              {matchingIssues.map((issue, idx) => {
+                const flatIdx = matchingProjects.length + idx;
+                const issueProj = issueProjects?.[issue.id];
+                return (
+                  <button
+                    key={`${issueProj?.id ?? "p"}-${issue.id}`}
+                    className={activeIndex === flatIdx ? "is-highlighted" : ""}
+                    onMouseEnter={() => setActiveIndex(flatIdx)}
+                    onClick={() => onOpenIssue(issue.id, issueProj)}
+                  >
+                    <span className={`type-icon type-${issue.type.toLowerCase()}`}>
+                      {issue.type === "Bug" ? "◆" : issue.type === "Feature" ? "✦" : "≡"}
+                    </span>
+                    <span>
+                      <strong>{issue.title}</strong>
+                      <small>
+                        {issue.key}
+                        {issueProj ? ` (${issueProj.name})` : ""} · {issue.status} · {issue.assignee}
+                      </small>
+                    </span>
+                    <ChevronRight size={14} />
+                  </button>
+                );
+              })}
             </div>
           )}
           {pages.length > 0 && (
             <div>
               <span className="search-group-label">{t.modals.searchSectionPages}</span>
-              {pages.map((page) => (
-                <button key={page.title} onClick={() => onNavigate(page.target)}>
-                  {page.icon}
-                  <span>
-                    <strong>{page.title}</strong>
-                  </span>
-                  <ChevronRight size={14} />
-                </button>
-              ))}
+              {pages.map((page, idx) => {
+                const flatIdx = matchingProjects.length + matchingIssues.length + idx;
+                return (
+                  <button
+                    key={page.title}
+                    className={activeIndex === flatIdx ? "is-highlighted" : ""}
+                    onMouseEnter={() => setActiveIndex(flatIdx)}
+                    onClick={() => onNavigate(page.target)}
+                  >
+                    {page.icon}
+                    <span>
+                      <strong>{page.title}</strong>
+                    </span>
+                    <ChevronRight size={14} />
+                  </button>
+                );
+              })}
             </div>
           )}
           {matchingProjects.length + matchingIssues.length + pages.length === 0 && (
@@ -173,7 +230,7 @@ export function GlobalSearchModal({
           )}
         </div>
         <div className="global-search-footer">
-          <span>Search by project name, key, issue, or page</span>
+          <span>↑↓ Navigate · Enter Open · Search by project, key, issue, or page</span>
           <Button variant="ghost" size="sm" onClick={onClose}>
             Close
           </Button>
@@ -195,6 +252,7 @@ export function CreateIssueModal({
   projectName,
   projectKey,
   columns: projectColumns,
+  defaultStatus,
   sprints,
   onClose,
   onCreate,
@@ -202,12 +260,15 @@ export function CreateIssueModal({
   projectName: string;
   projectKey: string;
   columns: string[];
+  defaultStatus?: string | undefined;
   sprints: SprintItem[];
   onClose: () => void;
   onCreate: (data: FormData) => void;
 }) {
-  const { t, language } = useI18n();
-  const initialStatus = projectColumns[1] ?? projectColumns[0] ?? "To Do";
+  const { t } = useI18n();
+  const initialStatus = defaultStatus && projectColumns.includes(defaultStatus)
+    ? defaultStatus
+    : projectColumns[1] ?? projectColumns[0] ?? "To Do";
   const [issueType, setIssueType] = useState<IssueType>("Task");
   const [priority, setPriority] = useState<IssuePriority>("Medium");
   const [description, setDescription] = useState("");
@@ -325,10 +386,16 @@ export function CreateIssueModal({
           </label>
         </div>
 
-        <label className="form-label ci-parent-field">
-          Parent (optional)
-          <Input name="parent" placeholder={`${projectKey}-1`} />
-        </label>
+        <div className="form-grid">
+          <label className="form-label ci-parent-field">
+            Parent (optional)
+            <Input name="parent" placeholder={`${projectKey}-1`} />
+          </label>
+          <label className="form-label ci-parent-field">
+            Labels (comma-separated)
+            <Input name="tags" placeholder="e.g. Identity, API, UX" />
+          </label>
+        </div>
 
         <div className="ci-section">
           <span className="ci-label">{t.modals.issueDescription}</span>
@@ -365,27 +432,47 @@ function getSprintDays(start: string, end: string): number {
 export function SprintsModal({
   projectKey,
   sprints,
+  boardColumns,
+  wipLimits,
   onClose,
   onCreateSprint,
+  onUpdateSprint,
+  onUpdateBoardSettings,
   onOpenSprintIssues,
   onRequestStartSprint,
   onDeleteSprint,
 }: {
   projectKey: string;
   sprints: SprintItem[];
+  boardColumns?: string[];
+  wipLimits?: Record<string, number> | undefined;
   onClose: () => void;
   onCreateSprint: (sprint: Omit<SprintItem, "id" | "status" | "code">) => void;
+  onUpdateSprint?: (sprintId: string, updates: { name: string; goal: string; start: string; end: string }) => void;
+  onUpdateBoardSettings?: (columns: string[], nextWipLimits: Record<string, number>) => void;
   onOpenSprintIssues: () => void;
   onRequestStartSprint: (sprint: SprintItem) => void;
   onDeleteSprint?: (sprint: SprintItem) => void;
 }) {
   const { t, language } = useI18n();
+  const [settingsTab, setSettingsTab] = useState<"sprints" | "columns">("sprints");
+  const [editingSprintId, setEditingSprintId] = useState<string | null>(null);
   const [name, setName] = useState(`Sprint ${sprints.length + 1}`);
   const [goal, setGoal] = useState("");
   const [start, setStart] = useState("2026-12-01");
   const [end, setEnd] = useState("2026-12-14");
 
-  const days = getSprintDays(start, end);
+  const [columnsDraft, setColumnsDraft] = useState<string[]>(boardColumns ?? ["To Do", "In Progress", "In Review", "Done"]);
+  const [wipDraft, setWipDraft] = useState<Record<string, number>>(wipLimits ?? {});
+  const [newColumnName, setNewColumnName] = useState("");
+
+  const resetSprintForm = () => {
+    setEditingSprintId(null);
+    setName(`Sprint ${sprints.length + 1}`);
+    setGoal("");
+    setStart("2026-12-01");
+    setEnd("2026-12-14");
+  };
 
   return (
     <div
@@ -397,7 +484,9 @@ export function SprintsModal({
       <section className="create-project-modal sprints-modal" role="dialog" aria-modal="true" aria-labelledby="sprints-modal-title">
         <div className="create-project-head">
           <div>
-            <span className="eyebrow">{projectKey} · {language === "th" ? "การจัดการโปรเจกต์" : "PROJECT ADMIN"}</span>
+            <span className="eyebrow">
+              {projectKey} · {language === "th" ? "การจัดการโปรเจกต์" : "PROJECT ADMIN"}
+            </span>
             <h2 id="sprints-modal-title">{language === "th" ? "ตั้งค่าโปรเจกต์ & สปรินต์" : "Project Settings & Sprints"}</h2>
           </div>
           <Button type="button" variant="ghost" size="icon" title="Close" onClick={onClose}>
@@ -405,104 +494,375 @@ export function SprintsModal({
           </Button>
         </div>
 
-        <div className="sprints-list-box">
-          {sprints.length === 0 ? (
-            <div className="sprints-empty-box">No sprints yet</div>
-          ) : (
-            sprints.map((sprint) => (
-              <div key={sprint.id} className="sprint-list-row">
-                <div>
-                  <strong>
-                    {sprint.code} · {sprint.name}
-                  </strong>
-                  <small>
-                    {sprint.start} → {sprint.end}
-                    {sprint.goal ? ` · ${sprint.goal}` : ""}
-                  </small>
-                </div>
-                <div className="sprint-row-actions">
-                  <span className={`sprint-status-pill status-${sprint.status}`}>
-                    <i /> {sprint.status === "active" ? (language === "th" ? "กำลังรัน" : "Active") : sprint.status === "closed" ? (language === "th" ? "ปิดแล้ว" : "Closed") : (language === "th" ? "ยังไม่เริ่ม" : "Not started")}
-                  </span>
-                  <Button type="button" size="sm" variant="outline" className="pill-control" onClick={onOpenSprintIssues}>
-                    {language === "th" ? "ดูงานในสปรินต์" : "View issues"} <ArrowRight size={13} />
+        {onUpdateBoardSettings && (
+          <div className="segmented" role="tablist" style={{ marginBottom: "14px", width: "fit-content" }}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={settingsTab === "sprints"}
+              className={settingsTab === "sprints" ? "segment-active" : ""}
+              onClick={() => setSettingsTab("sprints")}
+            >
+              {language === "th" ? "สปรินต์" : "Sprints"}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={settingsTab === "columns"}
+              className={settingsTab === "columns" ? "segment-active" : ""}
+              onClick={() => setSettingsTab("columns")}
+            >
+              {language === "th" ? "คอลัมน์ & WIP Limits" : "Columns & WIP Limits"}
+            </button>
+          </div>
+        )}
+
+        {settingsTab === "sprints" ? (
+          <>
+            <div className="sprints-list-box">
+              {sprints.length === 0 ? (
+                <div className="sprints-empty-box">No sprints yet</div>
+              ) : (
+                sprints.map((sprint) => (
+                  <div key={sprint.id} className={`sprint-list-row ${editingSprintId === sprint.id ? "is-editing" : ""}`}>
+                    <div>
+                      <strong>
+                        {sprint.code} · {sprint.name}
+                      </strong>
+                      <small>
+                        {sprint.start} → {sprint.end}
+                        {sprint.goal ? ` · ${sprint.goal}` : ""}
+                      </small>
+                    </div>
+                    <div className="sprint-row-actions">
+                      <span className={`sprint-status-pill status-${sprint.status}`}>
+                        <i />{" "}
+                        {sprint.status === "active"
+                          ? language === "th"
+                            ? "กำลังรัน"
+                            : "Active"
+                          : sprint.status === "closed"
+                            ? language === "th"
+                              ? "ปิดแล้ว"
+                              : "Closed"
+                            : language === "th"
+                              ? "ยังไม่เริ่ม"
+                              : "Not started"}
+                      </span>
+                      <Button type="button" size="sm" variant="outline" className="pill-control" onClick={onOpenSprintIssues}>
+                        {language === "th" ? "ดูงานในสปรินต์" : "View issues"} <ArrowRight size={13} />
+                      </Button>
+                      {sprint.status === "planned" && (
+                        <Button type="button" size="sm" className="create-button" onClick={() => onRequestStartSprint(sprint)}>
+                          <Play size={12} /> {language === "th" ? "เริ่มสปรินต์" : "Start"}
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant={editingSprintId === sprint.id ? "secondary" : "outline"}
+                        className="pill-control"
+                        title={`Edit ${sprint.name}`}
+                        onClick={() => {
+                          setEditingSprintId(sprint.id);
+                          setName(sprint.name);
+                          setGoal(sprint.goal || "");
+                          setStart(sprint.start);
+                          setEnd(sprint.end);
+                        }}
+                      >
+                        <Pencil size={13} />
+                      </Button>
+                      {sprint.status === "planned" && onDeleteSprint && (
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="outline"
+                          className="pill-control"
+                          title={`Delete ${sprint.name}`}
+                          onClick={() => {
+                            if (editingSprintId === sprint.id) resetSprintForm();
+                            onDeleteSprint(sprint);
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form
+              className="new-sprint-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const cleanName = name.trim();
+                if (!cleanName) return;
+                if (editingSprintId && onUpdateSprint) {
+                  onUpdateSprint(editingSprintId, { name: cleanName, goal: goal.trim(), start, end });
+                  resetSprintForm();
+                } else {
+                  onCreateSprint({ name: cleanName, goal: goal.trim(), start, end });
+                  setName(`Sprint ${sprints.length + 2}`);
+                  setGoal("");
+                }
+              }}
+            >
+              <span className="eyebrow">
+                {editingSprintId
+                  ? language === "th"
+                    ? "แก้ไขสปรินต์"
+                    : "EDIT SPRINT"
+                  : t.board.newSprint}
+              </span>
+              <div className="form-grid">
+                <label className="form-label">
+                  {language === "th" ? "ชื่อสปรินต์" : "Name"}
+                  <Input value={name} onChange={(event) => setName(event.target.value)} required />
+                </label>
+                <label className="form-label">
+                  {language === "th" ? "เป้าหมาย (ไม่บังคับ)" : "Goal (optional)"}
+                  <Input
+                    value={goal}
+                    onChange={(event) => setGoal(event.target.value)}
+                    placeholder={language === "th" ? "เป้าหมายของสปรินต์นี้" : "Sprint objective"}
+                  />
+                </label>
+                <label className="form-label">
+                  {language === "th" ? "วันเริ่มต้น" : "Start"}
+                  <Input type="date" value={start} onChange={(event) => setStart(event.target.value)} required />
+                </label>
+                <label className="form-label">
+                  {language === "th" ? "วันสิ้นสุด" : "End"}
+                  <Input type="date" value={end} onChange={(event) => setEnd(event.target.value)} required />
+                </label>
+              </div>
+              <p className="cp-hint">
+                {language === "th"
+                  ? "เริ่มในวันถัดจากสปรินต์ล่าสุด ระยะเวลาเท่ากัน สามารถกำหนดวันที่เองได้"
+                  : "Starts the day after the latest sprint ends, same length. Dates may overlap other sprints."}
+              </p>
+              <div className="sprints-form-actions">
+                {editingSprintId && (
+                  <Button type="button" variant="outline" onClick={resetSprintForm}>
+                    {t.common.cancel}
                   </Button>
-                  {sprint.status === "planned" && (
-                    <Button type="button" size="sm" className="create-button" onClick={() => onRequestStartSprint(sprint)}>
-                      <Play size={12} /> {language === "th" ? "เริ่มสปรินต์" : "Start"}
-                    </Button>
+                )}
+                <Button type="submit" className="create-button">
+                  {editingSprintId ? (
+                    <>
+                      <Check size={15} /> {language === "th" ? "บันทึกการแก้ไข" : "Save changes"}
+                    </>
+                  ) : (
+                    <>
+                      <Plus size={15} /> {language === "th" ? "สร้างสปรินต์" : "Create sprint"}
+                    </>
                   )}
+                </Button>
+              </div>
+            </form>
+          </>
+        ) : (
+          <div className="columns-settings-panel">
+            <p className="cp-hint" style={{ marginBottom: "10px" }}>
+              {language === "th"
+                ? "กำหนดชื่อคอลัมน์บนบอร์ดและขีดจำกัดงานที่ทำพร้อมกัน (WIP limit)"
+                : "Customize board columns and optional Work-In-Progress (WIP) limits per lane."}
+            </p>
+            <div className="columns-settings-list">
+              {columnsDraft.map((col, idx) => (
+                <div key={`${col}-${idx}`} className="columns-settings-row">
+                  <input
+                    className="cp-input"
+                    aria-label={`Column ${idx + 1} name`}
+                    value={col}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setColumnsDraft((prev) => prev.map((c, i) => (i === idx ? val : c)));
+                    }}
+                  />
+                  <label className="wip-limit-field">
+                    <span>WIP</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={50}
+                      className="cp-input"
+                      placeholder="∞"
+                      aria-label={`WIP limit for ${col}`}
+                      value={wipDraft[col] ?? ""}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setWipDraft((prev) => {
+                          const next = { ...prev };
+                          if (!raw || Number(raw) <= 0) delete next[col];
+                          else next[col] = Number(raw);
+                          return next;
+                        });
+                      }}
+                    />
+                  </label>
                   <Button
                     type="button"
                     size="icon"
                     variant="outline"
-                    className="pill-control"
-                    title={`Edit ${sprint.name}`}
-                    onClick={() => {
-                      setName(sprint.name);
-                      setGoal(sprint.goal || "");
-                      setStart(sprint.start);
-                      setEnd(sprint.end);
-                    }}
+                    disabled={columnsDraft.length <= 2}
+                    title="Remove column"
+                    onClick={() => setColumnsDraft((prev) => prev.filter((_, i) => i !== idx))}
                   >
-                    <Pencil size={13} />
+                    <Trash2 size={13} />
                   </Button>
-                  {sprint.status === "planned" && onDeleteSprint && (
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="outline"
-                      className="pill-control"
-                      title={`Delete ${sprint.name}`}
-                      onClick={() => onDeleteSprint(sprint)}
-                    >
-                      <Trash2 size={13} />
-                    </Button>
-                  )}
                 </div>
-              </div>
-            ))
-          )}
+              ))}
+            </div>
+            <div className="columns-add-row">
+              <input
+                className="cp-input"
+                placeholder={language === "th" ? "เพิ่มคอลัมน์ใหม่..." : "Add new column..."}
+                value={newColumnName}
+                onChange={(e) => setNewColumnName(e.target.value)}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  const clean = newColumnName.trim();
+                  if (!clean || columnsDraft.includes(clean)) return;
+                  setColumnsDraft((prev) => [...prev, clean]);
+                  setNewColumnName("");
+                }}
+              >
+                <Plus size={14} /> {language === "th" ? "เพิ่มคอลัมน์" : "Add column"}
+              </Button>
+            </div>
+            <div className="sprints-form-actions" style={{ marginTop: "14px" }}>
+              <Button type="button" variant="outline" onClick={onClose}>
+                {t.common.cancel}
+              </Button>
+              <Button
+                type="button"
+                className="create-button"
+                onClick={() => {
+                  const cleaned = columnsDraft.map((c) => c.trim()).filter(Boolean);
+                  if (cleaned.length >= 2) {
+                    onUpdateBoardSettings?.(cleaned, wipDraft);
+                    onClose();
+                  }
+                }}
+              >
+                <Check size={14} /> {language === "th" ? "บันทึกการตั้งค่าบอร์ด" : "Save board settings"}
+              </Button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function CompleteSprintModal({
+  projectKey,
+  sprint,
+  sprintIssues,
+  plannedSprints,
+  onClose,
+  onConfirmComplete,
+}: {
+  projectKey: string;
+  sprint: SprintItem;
+  sprintIssues: Issue[];
+  plannedSprints: SprintItem[];
+  onClose: () => void;
+  onConfirmComplete: (moveIncompleteToSprintName: string) => void;
+}) {
+  const { language } = useI18n();
+  const [rolloverTarget, setRolloverTarget] = useState<string>(plannedSprints[0]?.name ?? "");
+  const doneIssues = sprintIssues.filter((i) => i.status === "Done");
+  const openIssues = sprintIssues.filter((i) => i.status !== "Done");
+
+  return (
+    <div
+      className="modal-scrim"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="create-project-modal sprints-modal" role="dialog" aria-modal="true" aria-labelledby="complete-sprint-title">
+        <div className="create-project-head">
+          <div>
+            <span className="eyebrow">
+              COMPLETE SPRINT · {sprint.code} · {projectKey}
+            </span>
+            <h2 id="complete-sprint-title">
+              {language === "th" ? `สรุปผลการปิด ${sprint.name}` : `Complete ${sprint.name}`}
+            </h2>
+          </div>
+          <Button type="button" variant="ghost" size="icon" title="Close" onClick={onClose}>
+            <X size={18} />
+          </Button>
         </div>
 
-        <form
-          className="new-sprint-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const cleanName = name.trim();
-            if (!cleanName) return;
-            onCreateSprint({ name: cleanName, goal: goal.trim(), start, end });
-            setName(`Sprint ${sprints.length + 2}`);
-            setGoal("");
-          }}
-        >
-          <span className="eyebrow">{t.board.newSprint}</span>
-          <div className="form-grid">
-            <label className="form-label">
-              {language === "th" ? "ชื่อสปรินต์" : "Name"}
-              <Input value={name} onChange={(event) => setName(event.target.value)} required />
-            </label>
-            <label className="form-label">
-              {language === "th" ? "เป้าหมาย (ไม่บังคับ)" : "Goal (optional)"}
-              <Input value={goal} onChange={(event) => setGoal(event.target.value)} placeholder={language === "th" ? "เป้าหมายของสปรินต์นี้" : "Sprint objective"} />
-            </label>
-            <label className="form-label">
-              {language === "th" ? "วันเริ่มต้น" : "Start"}
-              <Input type="date" value={start} onChange={(event) => setStart(event.target.value)} required />
-            </label>
-            <label className="form-label">
-              {language === "th" ? "วันสิ้นสุด" : "End"}
-              <Input type="date" value={end} onChange={(event) => setEnd(event.target.value)} required />
-            </label>
+        <div className="start-sprint-summary">
+          <div className="start-sprint-stats">
+            <div>
+              <strong>{doneIssues.length}</strong>
+              <small>{language === "th" ? "งานที่เสร็จ" : "completed"}</small>
+            </div>
+            <div>
+              <strong>{openIssues.length}</strong>
+              <small>{language === "th" ? "งานที่ค้าง" : "incomplete"}</small>
+            </div>
+            <div>
+              <strong>
+                {sprintIssues.length > 0 ? `${Math.round((doneIssues.length / sprintIssues.length) * 100)}%` : "100%"}
+              </strong>
+              <small>{language === "th" ? "อัตราสำเร็จ" : "completion"}</small>
+            </div>
           </div>
-          <p className="cp-hint">{language === "th" ? "เริ่มในวันถัดจากสปรินต์ล่าสุด ระยะเวลาเท่ากัน สามารถกำหนดวันที่เองได้" : "Starts the day after the latest sprint ends, same length. Dates may overlap other sprints."}</p>
-          <div className="sprints-form-actions">
-            <Button type="submit" className="create-button">
-              <Plus size={15} /> {language === "th" ? "สร้างสปรินต์" : "Create sprint"}
-            </Button>
+        </div>
+
+        {openIssues.length > 0 && (
+          <div className="ci-section">
+            <label className="form-label">
+              {language === "th"
+                ? `ย้ายงานที่ยังไม่เสร็จ (${openIssues.length} รายการ) ไปยัง:`
+                : `Move ${openIssues.length} incomplete issue(s) to:`}
+              <select value={rolloverTarget} onChange={(e) => setRolloverTarget(e.target.value)}>
+                <option value="">{language === "th" ? "— แบ็กล็อก (Product backlog)" : "— Product backlog"}</option>
+                {plannedSprints.map((s) => (
+                  <option key={s.id} value={s.name}>
+                    {s.code} · {s.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="drawer-linked-list" style={{ marginTop: "8px" }}>
+              {openIssues.map((item) => (
+                <div key={item.id} className="drawer-linked-row">
+                  <code>{item.key}</code>
+                  <span>{item.title}</span>
+                  <small>{item.status}</small>
+                </div>
+              ))}
+            </div>
           </div>
-        </form>
-      </section>
+        )}
+
+        <div className="sprints-form-actions">
+          <Button type="button" variant="outline" onClick={onClose}>
+            {language === "th" ? "ยกเลิก" : "Cancel"}
+          </Button>
+          <Button
+            type="button"
+            className="create-button"
+            onClick={() => onConfirmComplete(rolloverTarget)}
+          >
+            <Check size={14} /> {language === "th" ? "ยืนยันปิดสปรินต์" : "Complete sprint"}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -701,47 +1061,57 @@ export function IssueDrawer({
   onDeleteSubtask?: (subtaskId: string, key: string) => void;
 }) {
   const { t, language } = useI18n();
+  const { sessionAiKey, setNotice } = useWorkspaceStore();
   const [viewMode, setViewMode] = useState<ViewMode>("rendered");
+  const [aiDrafting, setAiDrafting] = useState(false);
+  const [aiSuggesting, setAiSuggesting] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [watching, setWatching] = useState(false);
   const [priorityOpen, setPriorityOpen] = useState(false);
   const [moreFieldsOpen, setMoreFieldsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(true);
-  const [linkedKeys] = useState<string[]>([]);
   const [pointsDraft, setPointsDraft] = useState(issue.points ?? "");
   const [editingDescription, setEditingDescription] = useState(false);
   const [descriptionDraft, setDescriptionDraft] = useState(issue.description);
-  const [workingOn, setWorkingOn] = useState("");
-  const [touches, setTouches] = useState<string[]>(["auth/limiter.ts", "POST /login"]);
   const [editingWorkingOn, setEditingWorkingOn] = useState(false);
   const [workingOnDraft, setWorkingOnDraft] = useState("");
-  const [touchesDraft, setTouchesDraft] = useState("auth/limiter.ts, POST /login");
+  const [touchesDraft, setTouchesDraft] = useState("");
   const [linkInput, setLinkInput] = useState("");
   const [linkRelation, setLinkRelation] = useState<"blocks" | "blocked_by" | "relates" | "duplicates" | "clones">("relates");
-  const [issueLinks, setIssueLinks] = useState<{ type: string; key: string }[]>([
-    { type: "relates", key: "APP-108" },
-  ]);
-  const [attachmentNames, setAttachmentNames] = useState<string[]>([]);
+  const [newTagInput, setNewTagInput] = useState("");
   const [comment, setComment] = useState("");
   const [replyingTo, setReplyingTo] = useState<number | null>(null);
-  const [postedComments, setPostedComments] = useState<
-    { id: number; author: string; initials: string; text: string; time: string; replyTo?: number; edited?: boolean }[]
-  >([]);
-  const [history, setHistory] = useState<{ text: string; time: string }[]>([
-    { text: `created ${issue.key}`, time: "17 Nov, 11:41" },
-  ]);
+  const [editingCommentId, setEditingCommentId] = useState<number | null>(null);
+  const [editingCommentText, setEditingCommentText] = useState("");
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [addingSubtask, setAddingSubtask] = useState(false);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState("");
   const [newSubtaskAssignee, setNewSubtaskAssignee] = useState("");
   const [newSubtaskPriority, setNewSubtaskPriority] = useState<IssuePriority>("Medium");
+  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
+
+  const watching = Boolean(issue.watching);
+  const workingOn = issue.workingOn ?? "";
+  const touches = issue.touches ?? (issue.id === "auth" ? ["auth/limiter.ts", "POST /login"] : []);
+  const issueLinks = issue.links ?? (issue.id === "auth" ? [{ type: "relates" as const, key: "APP-108" }] : []);
+  const attachmentList = issue.attachmentList ?? [];
+  const postedComments = issue.commentList ?? [];
+  const history = issue.history ?? [{ text: `created ${issue.key}`, time: "17 Nov, 11:41" }];
 
   useEffect(() => {
     setPointsDraft(issue.points ?? "");
     setDescriptionDraft(issue.description);
     setEditingDescription(false);
+    setEditingWorkingOn(false);
     setAddingSubtask(false);
     setNewSubtaskTitle("");
+    setEditingCommentId(null);
+    setConfirmDeleteOpen(false);
   }, [issue.id, issue.points, issue.description]);
+
+  const recordChange = (label: string, changes: Partial<Issue>) => {
+    const nextHistory = [{ text: label, time: "Just now" }, ...history];
+    onChange({ ...changes, history: nextHistory });
+  };
 
   const saveDescription = () => {
     recordChange("updated description", { description: descriptionDraft });
@@ -751,9 +1121,9 @@ export function IssueDrawer({
   const submitComment = () => {
     if (!comment.trim()) return;
     const text = comment.trim();
-    const nextId = postedComments.length + 1;
-    setPostedComments((current) => [
-      ...current,
+    const nextId = (postedComments.at(-1)?.id ?? 0) + 1;
+    const nextList = [
+      ...postedComments,
       {
         id: nextId,
         author: "Kittitee Sitthisom",
@@ -762,17 +1132,29 @@ export function IssueDrawer({
         time: "Just now",
         ...(replyingTo ? { replyTo: replyingTo } : {}),
       },
-    ]);
-    onChange({ comments: issue.comments + 1 });
-    setWatching(true);
-    setHistory((current) => [{ text: `commented: "${text.slice(0, 40)}"`, time: "Just now" }, ...current]);
+    ];
+    onChange({
+      commentList: nextList,
+      comments: issue.comments + 1,
+      watching: true,
+      history: [{ text: `commented: "${text.slice(0, 40)}"`, time: "Just now" }, ...history],
+    });
     setComment("");
     setReplyingTo(null);
   };
 
-  const recordChange = (label: string, changes: Partial<Issue>) => {
-    onChange(changes);
-    setHistory((current) => [{ text: label, time: "Just now" }, ...current]);
+  const handleAttachFiles = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const added = Array.from(files).map((f, idx) => ({
+      id: `att-${Date.now()}-${idx}`,
+      name: f.name,
+      size: f.size > 1024 ? `${Math.round(f.size / 1024)} KB` : `${f.size} B`,
+    }));
+    const nextList = [...attachmentList, ...added];
+    recordChange(`attached ${added.map((a) => a.name).join(", ")}`, {
+      attachmentList: nextList,
+      attachments: issue.attachments + added.length,
+    });
   };
 
   const subTasks = allIssues.filter((item) => item.parent === issue.key);
@@ -790,7 +1172,9 @@ export function IssueDrawer({
       status: projectColumns[0] ?? "To Do",
     });
     if (created) {
-      setHistory((current) => [{ text: `added subtask ${created.key}: "${created.title}"`, time: "Just now" }, ...current]);
+      onChange({
+        history: [{ text: `added subtask ${created.key}: "${created.title}"`, time: "Just now" }, ...history],
+      });
       setNewSubtaskTitle("");
     }
   };
@@ -806,7 +1190,7 @@ export function IssueDrawer({
     `sprint: ${issue.sprint || "null"}`,
     `parent: ${issue.parent || "null"}`,
     `labels: [${issue.tags.map((tag) => `"${tag}"`).join(", ")}]`,
-    `links: [${linkedKeys.map((key) => `"${key}"`).join(", ")}]`,
+    `links: [${issueLinks.map((lnk) => `"${lnk.type}:${lnk.key}"`).join(", ")}]`,
     `updated_by_agent: ${issue.ai ? `"${issue.ai}"` : "null"}`,
     `version: ${history.length}`,
     "---",
@@ -873,7 +1257,12 @@ export function IssueDrawer({
           </div>
 
           <div className="drawer-toolbar-right">
-            <Button variant={watching ? "secondary" : "outline"} size="sm" className="pill-control" onClick={() => setWatching(!watching)}>
+            <Button
+              variant={watching ? "secondary" : "outline"}
+              size="sm"
+              className="pill-control"
+              onClick={() => onChange({ watching: !watching })}
+            >
               <Eye size={14} /> Watch <span className="watch-count">{watching ? 1 : 0}</span>
             </Button>
             <div className="segmented mode-switch" role="tablist" aria-label="Issue view mode">
@@ -934,18 +1323,51 @@ export function IssueDrawer({
                       <FileCode2 size={15} /> {t.modals.description}
                     </h3>
                     {!editingDescription && (
-                      <Button
-                        size="icon"
-                        variant="outline"
-                        className="pill-control"
-                        title="Edit description"
-                        onClick={() => {
-                          setDescriptionDraft(issue.description);
-                          setEditingDescription(true);
-                        }}
-                      >
-                        <Pencil size={14} />
-                      </Button>
+                      <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="pill-control ai-assist-btn"
+                          disabled={aiDrafting}
+                          onClick={async () => {
+                            setAiDrafting(true);
+                            const res = await runWorkrailAi({
+                              task: "issue_description",
+                              prompt: `Title: ${issue.title}\nType: ${issue.type}\nPriority: ${issue.priority}\nExisting notes: ${issue.description}`,
+                              language,
+                              ...(sessionAiKey ? { customApiKey: sessionAiKey } : {}),
+                            });
+                            setAiDrafting(false);
+                            setDescriptionDraft(res.text);
+                            setEditingDescription(true);
+                            setNotice(
+                              res.provider === "gemini"
+                                ? language === "th"
+                                  ? "Gemini ช่วยร่างรายละเอียดแล้ว"
+                                  : "Drafted description via Gemini AI"
+                                : language === "th"
+                                  ? "ร่างรายละเอียดด้วย AI Assistant แล้ว"
+                                  : "Drafted description with AI Assistant",
+                            );
+                          }}
+                        >
+                          {aiDrafting ? <Loader2 size={13} className="auth-v2-spin" /> : <Sparkles size={13} />}
+                          {language === "th" ? "AI ร่างรายละเอียด" : "AI Draft"}
+                        </Button>
+                        <Button
+                          size="icon"
+                          variant="outline"
+                          className="pill-control"
+                          title="Edit description"
+                          onClick={() => {
+                            setDescriptionDraft(issue.description);
+                            setEditingDescription(true);
+                          }}
+                        >
+                          <Pencil size={14} />
+                        </Button>
+                      </div>
                     )}
                   </div>
                   {editingDescription ? (
@@ -1024,15 +1446,55 @@ export function IssueDrawer({
                     </div>
                   )}
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="pill-control"
-                  onClick={() => setAddingSubtask(true)}
-                >
-                  <Plus size={14} /> Add subtask
-                </Button>
+                <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                  {onCreateSubtask && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="pill-control ai-assist-btn"
+                      disabled={aiSuggesting}
+                      onClick={async () => {
+                        setAiSuggesting(true);
+                        const res = await runWorkrailAi({
+                          task: "issue_subtasks",
+                          prompt: `Issue: ${issue.key} - ${issue.title}\nDescription: ${issue.description}`,
+                          language,
+                          ...(sessionAiKey ? { customApiKey: sessionAiKey } : {}),
+                        });
+                        setAiSuggesting(false);
+                        const list = res.subtasks ?? [];
+                        list.forEach((title) => {
+                          onCreateSubtask({
+                            title,
+                            priority: issue.priority,
+                            status: projectColumns[0] ?? "To Do",
+                          });
+                        });
+                        if (list.length > 0) {
+                          onChange({
+                            history: [
+                              { text: `AI suggested ${list.length} subtasks (${res.provider})`, time: "Just now" },
+                              ...history,
+                            ],
+                          });
+                        }
+                      }}
+                    >
+                      {aiSuggesting ? <Loader2 size={13} className="auth-v2-spin" /> : <Sparkles size={13} />}
+                      {language === "th" ? "AI แนะนำงานย่อย" : "AI Suggest"}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="pill-control"
+                    onClick={() => setAddingSubtask(true)}
+                  >
+                    <Plus size={14} /> Add subtask
+                  </Button>
+                </div>
               </div>
 
               {subTasks.length > 0 && (
@@ -1284,14 +1746,16 @@ export function IssueDrawer({
                   size="sm"
                   className="create-button"
                   onClick={() => {
-                    setWorkingOn(workingOnDraft.trim());
-                    setTouches(
-                      touchesDraft
-                        .split(",")
-                        .map((s) => s.trim())
-                        .filter(Boolean)
-                        .slice(0, 10),
-                    );
+                    const nextWorkingOn = workingOnDraft.trim();
+                    const nextTouches = touchesDraft
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean)
+                      .slice(0, 10);
+                    recordChange("updated working context", {
+                      workingOn: nextWorkingOn,
+                      touches: nextTouches,
+                    });
                     setEditingWorkingOn(false);
                   }}
                 >
@@ -1318,16 +1782,49 @@ export function IssueDrawer({
               <div className="drawer-section-title">
                 <Paperclip size={15} />
                 <h3>{t.modals.attachments}</h3>
-                <span className="soft-pill">{issue.attachments + attachmentNames.length}</span>
+                <span className="soft-pill">{Math.max(issue.attachments, attachmentList.length)}</span>
               </div>
-              <div className="attachments-dropzone">
-                {attachmentNames.length === 0 ? (
+              <input
+                ref={attachmentInputRef}
+                type="file"
+                multiple
+                className="sr-only"
+                onChange={(e) => {
+                  handleAttachFiles(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              <div
+                className="attachments-dropzone"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  handleAttachFiles(e.dataTransfer.files);
+                }}
+              >
+                {attachmentList.length === 0 ? (
                   <p>No attachments yet — drop images or files here, or</p>
                 ) : (
                   <div className="attached-files-pills">
-                    {attachmentNames.map((fileName, index) => (
-                      <span key={index} className="file-path-pill">
-                        {fileName}
+                    {attachmentList.map((file) => (
+                      <span key={file.id} className="file-path-pill" style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                        <Paperclip size={11} />
+                        {file.name}
+                        {file.size ? <small style={{ opacity: 0.65 }}>({file.size})</small> : null}
+                        <button
+                          type="button"
+                          aria-label={`Remove ${file.name}`}
+                          onClick={() => {
+                            const nextList = attachmentList.filter((a) => a.id !== file.id);
+                            recordChange(`removed attachment ${file.name}`, {
+                              attachmentList: nextList,
+                              attachments: Math.max(0, issue.attachments - 1),
+                            });
+                          }}
+                          style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0 }}
+                        >
+                          ×
+                        </button>
                       </span>
                     ))}
                   </div>
@@ -1337,11 +1834,7 @@ export function IssueDrawer({
                   size="sm"
                   variant="outline"
                   className="pill-control"
-                  onClick={() => {
-                    const nextName = `attachment-${attachmentNames.length + 1}.png`;
-                    setAttachmentNames((current) => [...current, nextName]);
-                    recordChange(`attached ${nextName}`, { attachments: issue.attachments + 1 });
-                  }}
+                  onClick={() => attachmentInputRef.current?.click()}
                 >
                   <Paperclip size={13} /> Attach files
                 </Button>
@@ -1352,7 +1845,7 @@ export function IssueDrawer({
               <div className="drawer-section-title">
                 <MessageSquare size={15} />
                 <h3>{t.modals.comments}</h3>
-                <span className="soft-pill">{issue.comments + postedComments.length}</span>
+                <span className="soft-pill">{issue.comments}</span>
               </div>
               {postedComments.length > 0 && (
                 <div className="posted-comments-list">
@@ -1367,7 +1860,7 @@ export function IssueDrawer({
                         <p style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                           <strong>{item.author}</strong> <small>{item.time}</small>
                           {item.replyTo && <small style={{ opacity: 0.7 }}>↳ reply to #{item.replyTo}</small>}
-                          {item.edited && <small style={{ opacity: 0.7 }}>(แก้ไขแล้ว)</small>}
+                          {item.edited && <small style={{ opacity: 0.7 }}>({language === "th" ? "แก้ไขแล้ว" : "edited"})</small>}
                           <button
                             type="button"
                             style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: "12px", opacity: 0.75 }}
@@ -1378,14 +1871,59 @@ export function IssueDrawer({
                           <button
                             type="button"
                             style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: "12px", opacity: 0.75 }}
-                            onClick={() =>
-                              setPostedComments((prev) => prev.filter((c) => c.id !== item.id))
-                            }
+                            onClick={() => {
+                              setEditingCommentId(item.id);
+                              setEditingCommentText(item.text);
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            style={{ border: "none", background: "transparent", cursor: "pointer", fontSize: "12px", opacity: 0.75 }}
+                            onClick={() => {
+                              const nextList = postedComments.filter((c) => c.id !== item.id);
+                              recordChange(`deleted comment #${item.id}`, {
+                                commentList: nextList,
+                                comments: Math.max(0, issue.comments - 1),
+                              });
+                            }}
                           >
                             Delete
                           </button>
                         </p>
-                        <div className="rte-rendered-content" dangerouslySetInnerHTML={{ __html: markdownToHtml(item.text) }} />
+                        {editingCommentId === item.id ? (
+                          <div style={{ display: "grid", gap: "8px", marginTop: "6px" }}>
+                            <Textarea
+                              value={editingCommentText}
+                              onChange={(e) => setEditingCommentText(e.target.value)}
+                              rows={3}
+                            />
+                            <div style={{ display: "flex", gap: "6px" }}>
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="create-button"
+                                onClick={() => {
+                                  const clean = editingCommentText.trim();
+                                  if (!clean) return;
+                                  const nextList = postedComments.map((c) =>
+                                    c.id === item.id ? { ...c, text: clean, edited: true } : c,
+                                  );
+                                  recordChange(`edited comment #${item.id}`, { commentList: nextList });
+                                  setEditingCommentId(null);
+                                }}
+                              >
+                                Save
+                              </Button>
+                              <Button type="button" size="sm" variant="outline" onClick={() => setEditingCommentId(null)}>
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="rte-rendered-content" dangerouslySetInnerHTML={{ __html: markdownToHtml(item.text) }} />
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1563,7 +2101,10 @@ export function IssueDrawer({
                         <button
                           type="button"
                           aria-label={`Unlink ${lnk.key}`}
-                          onClick={() => setIssueLinks((prev) => prev.filter((_, i) => i !== idx))}
+                          onClick={() => {
+                            const nextLinks = issueLinks.filter((_, i) => i !== idx);
+                            recordChange(`unlinked ${lnk.key}`, { links: nextLinks });
+                          }}
                           style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0 }}
                         >
                           ×
@@ -1599,21 +2140,69 @@ export function IssueDrawer({
                       onClick={() => {
                         const cleanKey = linkInput.trim().toUpperCase();
                         if (!cleanKey) return;
-                        setIssueLinks((prev) => [...prev, { type: linkRelation, key: cleanKey }]);
+                        const nextLinks = [...issueLinks, { type: linkRelation, key: cleanKey }];
                         setLinkInput("");
-                        recordChange(`linked ${linkRelation} ${cleanKey}`, {});
+                        recordChange(`linked ${linkRelation} ${cleanKey}`, { links: nextLinks });
                       }}
                     >
                       Link
                     </Button>
                   </div>
                 </div>
-                <div className="fm-labels-row">
-                  {issue.tags.map((tag) => (
-                    <span key={tag} className="issue-tag">
-                      {tag}
-                    </span>
-                  ))}
+                <div className="metadata-item" style={{ display: "grid", gap: "6px" }}>
+                  <span>LABELS</span>
+                  <div className="fm-labels-row">
+                    {issue.tags.map((tag) => (
+                      <span key={tag} className="issue-tag" style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                        {tag}
+                        <button
+                          type="button"
+                          aria-label={`Remove label ${tag}`}
+                          onClick={() =>
+                            recordChange(`removed label ${tag}`, {
+                              tags: issue.tags.filter((t) => t !== tag),
+                            })
+                          }
+                          style={{ border: "none", background: "transparent", cursor: "pointer", padding: 0, lineHeight: 1 }}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <div style={{ display: "flex", gap: "6px" }}>
+                    <input
+                      className="cp-input"
+                      style={{ height: "28px", fontSize: "12px", flex: 1 }}
+                      placeholder="+ Add label..."
+                      value={newTagInput}
+                      onChange={(e) => setNewTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          const clean = newTagInput.trim();
+                          if (clean && !issue.tags.includes(clean)) {
+                            recordChange(`added label ${clean}`, { tags: [...issue.tags, clean] });
+                            setNewTagInput("");
+                          }
+                        }
+                      }}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        const clean = newTagInput.trim();
+                        if (clean && !issue.tags.includes(clean)) {
+                          recordChange(`added label ${clean}`, { tags: [...issue.tags, clean] });
+                          setNewTagInput("");
+                        }
+                      }}
+                    >
+                      Add
+                    </Button>
+                  </div>
                 </div>
               </div>
             )}
@@ -1622,10 +2211,32 @@ export function IssueDrawer({
               <span>
                 <Check size={13} /> Fields save as soon as you change them
               </span>
-              <Button type="button" variant="outline" size="icon" className="pill-control" title="Delete issue" onClick={onDelete}>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="pill-control"
+                title="Delete issue"
+                onClick={() => setConfirmDeleteOpen(true)}
+              >
                 <Trash2 size={14} />
               </Button>
             </div>
+            {confirmDeleteOpen && (
+              <div className="fm-delete-confirm">
+                <span>
+                  {language === "th" ? `ยืนยันการลบ ${issue.key}?` : `Delete ${issue.key} permanently?`}
+                </span>
+                <div>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setConfirmDeleteOpen(false)}>
+                    {t.common.cancel}
+                  </Button>
+                  <Button type="button" size="sm" variant="destructive" onClick={onDelete}>
+                    {t.common.delete}
+                  </Button>
+                </div>
+              </div>
+            )}
 
             <div className="fm-history">
               <button type="button" className="fm-history-toggle" onClick={() => setHistoryOpen(!historyOpen)}>

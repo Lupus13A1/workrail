@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   apiConfig,
@@ -15,10 +15,12 @@ import {
   people,
   peopleAvatars,
   seedIssues,
+  seedNotifications,
   seedProjects,
   type Issue,
   type IssuePriority,
   type IssueType,
+  type NotificationItem,
   type SprintItem,
 } from "@/lib/workspace-data";
 
@@ -35,6 +37,11 @@ export type DropPosition = "before" | "after";
 
 export type Language = "en" | "th";
 
+export type ToastNotice = {
+  id: number;
+  message: string;
+};
+
 export type AuthUser = {
   name: string;
   email: string;
@@ -45,6 +52,40 @@ export const DEFAULT_AUTH_USER: AuthUser = {
   name: "Kittitee Sitthisom",
   email: "kittitee@northstar.studio",
   initials: "KS",
+};
+
+const initialProjectSprints: Record<string, SprintItem[]> = {
+  client: [
+    {
+      id: "sprint-clt-8",
+      code: "S-8",
+      name: "Sprint 08",
+      goal: "Ship client portal invoice approvals and SSO",
+      start: "2026-12-01",
+      end: "2026-12-14",
+      status: "active",
+    },
+    {
+      id: "sprint-clt-9",
+      code: "S-9",
+      name: "Sprint 09",
+      goal: "Analytics export & role permissions",
+      start: "2026-12-15",
+      end: "2026-12-28",
+      status: "planned",
+    },
+  ],
+  mobile: [
+    {
+      id: "sprint-mob-14",
+      code: "S-14",
+      name: "Sprint 14",
+      goal: "Finalize biometric login & push notifications",
+      start: "2026-11-27",
+      end: "2026-12-10",
+      status: "active",
+    },
+  ],
 };
 
 type WorkspaceContextValue = {
@@ -65,9 +106,15 @@ type WorkspaceContextValue = {
   darkMode: boolean;
   setDarkMode: (next: boolean) => void;
   notice: string;
+  notices: ToastNotice[];
   setNotice: (message: string) => void;
+  dismissNotice: (id: number) => void;
+  notifications: NotificationItem[];
+  markNotificationRead: (id: string) => void;
+  markAllNotificationsRead: () => void;
   copyText: (value: string, message?: string) => Promise<void>;
   getIssues: (projectId: string) => Issue[];
+  getAllIssues: () => { project: Project; issue: Issue }[];
   getSprints: (projectId: string) => SprintItem[];
   ensureProjectIssues: (project: Project) => void;
   markRecent: (projectId: string) => void;
@@ -88,10 +135,22 @@ type WorkspaceContextValue = {
     data: { title: string; assignee?: string; priority?: IssuePriority; status?: string },
   ) => Issue | null;
   createProject: (name: string, key: string, template: ProjectTemplate) => Project;
+  updateProject: (projectId: string, changes: Partial<Pick<Project, "name" | "boardConfig" | "wipLimits" | "template">>) => void;
+  deleteProject: (projectId: string) => void;
   toggleFavorite: (id: string) => void;
   createSprint: (projectId: string, sprint: Omit<SprintItem, "id" | "status" | "code">) => SprintItem;
   updateSprints: (projectId: string, updater: (current: SprintItem[]) => SprintItem[]) => void;
   findProjectBySlug: (slug: string) => Project | undefined;
+  hasSeenTour: boolean;
+  tourOpen: boolean;
+  setTourOpen: (open: boolean) => void;
+  completeTour: () => void;
+  resetTour: () => void;
+  workspaceName: string;
+  onboardingRole: string;
+  setOnboardingMeta: (meta: { workspaceName?: string; role?: string }) => void;
+  sessionAiKey: string;
+  setSessionAiKey: (key: string) => void;
 };
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -129,11 +188,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   });
 
+  const [darkMode, setDarkModeState] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return localStorage.getItem("workrail_theme") === "dark";
+    } catch {
+      return false;
+    }
+  });
+
   const setLanguage = (next: Language) => {
     setLanguageState(next);
     try {
       localStorage.setItem("workrail_lang", next);
-    } catch {}
+    } catch {
+      /* ignore storage errors */
+    }
+  };
+
+  const setDarkMode = (next: boolean) => {
+    setDarkModeState(next);
+    try {
+      localStorage.setItem("workrail_theme", next ? "dark" : "light");
+    } catch {
+      /* ignore storage errors */
+    }
   };
 
   useEffect(() => {
@@ -162,6 +241,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setIsAuthenticated(false);
         setUser(null);
       }
+      const savedTheme = localStorage.getItem("workrail_theme");
+      if (savedTheme === "dark") setDarkModeState(true);
+      else if (savedTheme === "light") setDarkModeState(false);
     } catch {
       setIsAuthenticated(false);
       setUser(null);
@@ -222,10 +304,76 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const [projects, setProjects] = useState<Project[]>(seedProjects);
   const [projectIssues, setProjectIssues] = useState<Record<string, Issue[]>>({ app: seedIssues });
-  const [projectSprints, setProjectSprints] = useState<Record<string, SprintItem[]>>({});
+  const [projectSprints, setProjectSprints] = useState<Record<string, SprintItem[]>>(initialProjectSprints);
   const [recentProjectIds, setRecentProjectIds] = useState<string[]>(["app", "client", "mobile"]);
-  const [darkMode, setDarkMode] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notices, setNotices] = useState<ToastNotice[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>(seedNotifications);
+  const [hasSeenTour, setHasSeenTour] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return localStorage.getItem("workrail_tour_done") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [tourOpen, setTourOpen] = useState(false);
+  const [workspaceName, setWorkspaceName] = useState("Northstar Studio");
+  const [onboardingRole, setOnboardingRole] = useState("Project admin");
+  const [sessionAiKey, setSessionAiKey] = useState("");
+  const nextToastIdRef = useRef(1);
+
+  const completeTour = () => {
+    setHasSeenTour(true);
+    setTourOpen(false);
+    try {
+      localStorage.setItem("workrail_tour_done", "true");
+    } catch {
+      /* ignore storage errors */
+    }
+  };
+
+  const resetTour = () => {
+    setHasSeenTour(false);
+    setTourOpen(true);
+    try {
+      localStorage.removeItem("workrail_tour_done");
+    } catch {
+      /* ignore storage errors */
+    }
+  };
+
+  const setOnboardingMeta = (meta: { workspaceName?: string; role?: string }) => {
+    if (meta.workspaceName !== undefined) setWorkspaceName(meta.workspaceName);
+    if (meta.role !== undefined) setOnboardingRole(meta.role);
+  };
+
+  const dismissNotice = (id: number) => {
+    setNotices((current) => current.filter((item) => item.id !== id));
+  };
+
+  const setNotice = (message: string) => {
+    if (!message) {
+      setNotices([]);
+      return;
+    }
+    const id = nextToastIdRef.current++;
+    setNotices((current) => [...current.slice(-2), { id, message }]);
+    if (typeof window !== "undefined") {
+      window.setTimeout(() => {
+        setNotices((current) => current.filter((item) => item.id !== id));
+      }, 2800);
+    }
+  };
+
+  const notice = notices.at(-1)?.message ?? "";
+
+  const markNotificationRead = (id: string) => {
+    setNotifications((current) => current.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  };
+
+  const markAllNotificationsRead = () => {
+    setNotifications((current) => current.map((n) => ({ ...n, read: true })));
+  };
 
   const syncFromBackend = async () => {
     if (!apiConfig.isRemote) return;
@@ -255,10 +403,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     } catch {
       setNotice("Clipboard is unavailable in this browser");
     }
-    window.setTimeout(() => setNotice(""), 2400);
   };
 
   const getIssues = (projectId: string) => projectIssues[projectId] ?? [];
+
+  const getAllIssues = (): { project: Project; issue: Issue }[] => {
+    const out: { project: Project; issue: Issue }[] = [];
+    for (const project of projects) {
+      const list = projectIssues[project.id] ?? getProjectSampleIssues(project);
+      for (const issue of list) {
+        out.push({ project, issue });
+      }
+    }
+    return out;
+  };
+
   const getSprints = (projectId: string) => projectSprints[projectId] ?? [];
 
   const ensureProjectIssues = (project: Project) => {
@@ -284,6 +443,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   };
 
   const updateIssue = (projectId: string, id: string, changes: Partial<Issue>) => {
+    const currentList = projectIssues[projectId] ?? [];
+    const previous = currentList.find((item) => item.id === id);
+
     setProjectIssues((current) => ({
       ...current,
       [projectId]: (current[projectId] ?? []).map((issue) => (issue.id === id ? { ...issue, ...changes } : issue)),
@@ -350,10 +512,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   };
 
   const deleteIssue = (projectId: string, id: string, key: string) => {
+    const target = (projectIssues[projectId] ?? []).find((item) => item.id === id);
     setProjectIssues((current) => ({
       ...current,
-      [projectId]: (current[projectId] ?? []).filter((item) => item.id !== id),
+      [projectId]: (current[projectId] ?? []).filter((item) => item.id !== id && item.parent !== key),
     }));
+    if (target && target.status !== "Done") {
+      setProjects((current) =>
+        current.map((project) =>
+          project.id === projectId
+            ? { ...project, openIssues: Math.max(0, project.openIssues - 1), lastUpdated: "Updated just now", updatedAt: Date.now() }
+            : project,
+        ),
+      );
+    }
     setNotice(`Deleted ${key}`);
     if (apiConfig.isRemote) {
       void issuesApi.remove(projectId, id).catch(() => undefined);
@@ -371,6 +543,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const sprintVal = String(form.get("sprint") ?? "").trim();
     const pointsVal = String(form.get("points") ?? "").trim();
     const parentVal = String(form.get("parent") ?? "").trim();
+    const rawTags = String(form.get("tags") ?? "").trim();
+    const parsedTags = rawTags
+      ? rawTags
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean)
+      : sprintVal
+        ? [sprintVal]
+        : ["New issue"];
 
     const issue: Issue = {
       id: `new-${Date.now()}`,
@@ -385,7 +566,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       comments: 0,
       attachments: 0,
       votes: 0,
-      tags: sprintVal ? [sprintVal] : ["New issue"],
+      tags: parsedTags,
       description: String(form.get("description") ?? ""),
       env: "Development",
       release: "v1.5.0",
@@ -521,6 +702,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       key,
       template,
       boardConfig: getBoardConfig(template),
+      ...(template === "Kanban" ? { wipLimits: { "In Progress": 4, "In Review": 3 } } : {}),
       role: "Project admin",
       openIssues: 0,
       assignedIssues: 0,
@@ -537,6 +719,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       void projectsApi.create({ name, key, template }).catch(() => undefined);
     }
     return project;
+  };
+
+  const updateProject = (
+    projectId: string,
+    changes: Partial<Pick<Project, "name" | "boardConfig" | "wipLimits" | "template">>,
+  ) => {
+    setProjects((current) =>
+      current.map((project) =>
+        project.id === projectId
+          ? {
+              ...project,
+              ...changes,
+              lastUpdated: "Updated just now",
+              updatedAt: Date.now(),
+            }
+          : project,
+      ),
+    );
+  };
+
+  const deleteProject = (projectId: string) => {
+    const target = projects.find((p) => p.id === projectId);
+    setProjects((current) => current.filter((p) => p.id !== projectId));
+    setRecentProjectIds((current) => current.filter((id) => id !== projectId));
+    if (target) setNotice(`Deleted project ${target.name}`);
   };
 
   const toggleFavorite = (id: string) => {
@@ -608,9 +815,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         darkMode,
         setDarkMode,
         notice,
+        notices,
         setNotice,
+        dismissNotice,
+        notifications,
+        markNotificationRead,
+        markAllNotificationsRead,
         copyText,
         getIssues,
+        getAllIssues,
         getSprints,
         ensureProjectIssues,
         markRecent,
@@ -620,10 +833,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         addIssue,
         addSubtask,
         createProject,
+        updateProject,
+        deleteProject,
         toggleFavorite,
         createSprint,
         updateSprints,
         findProjectBySlug,
+        hasSeenTour,
+        tourOpen,
+        setTourOpen,
+        completeTour,
+        resetTour,
+        workspaceName,
+        onboardingRole,
+        setOnboardingMeta,
+        sessionAiKey,
+        setSessionAiKey,
       }}
     >
       {children}

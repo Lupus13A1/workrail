@@ -2,24 +2,30 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
   Activity,
+  ArrowLeft,
   Bell,
   Bot,
+  CheckCheck,
   ChevronDown,
   CircleHelp,
+  Compass,
   FileCode2,
   House,
+  Keyboard,
   ListTodo,
   LogOut,
   Moon,
   Search,
+  Sparkles,
   SquareKanban,
-  UserRound,
+  Sun,
   Users,
   WalletCards,
+  X,
 } from "lucide-react";
 
 import type { Project } from "@/lib/project-dashboard";
-import type { WorkspaceView } from "@/lib/workspace-data";
+import type { NotificationItem, WorkspaceView } from "@/lib/workspace-data";
 import { useWorkspaceStore } from "@/lib/workspace-store";
 
 export function WorkrailMark({ size = 16 }: { size?: number }) {
@@ -43,6 +49,7 @@ export function ProjectKeyBadge({ project, small = false }: { project: Project; 
 const menuItems: { label: string; icon: ReactNode; target: WorkspaceView | "Projects" | "My work" }[] = [
   { label: "Projects", icon: <SquareKanban size={15} />, target: "Projects" },
   { label: "My work", icon: <ListTodo size={15} />, target: "My work" },
+  { label: "Sales & billing", icon: <WalletCards size={15} />, target: "Sales & Billing" },
   { label: "Manager insights", icon: <Activity size={15} />, target: "Manager Insights" },
   { label: "Project docs & brief", icon: <FileCode2 size={15} />, target: "Project Brief" },
   { label: "Agent & MCP access", icon: <Bot size={15} />, target: "MCP & AI Integration" },
@@ -57,15 +64,22 @@ function getLocalizedMenuLabel(label: string, lang: "en" | "th"): string {
     case "My work":
       return "งานของฉัน";
     case "Sales & billing":
+    case "Sales & Billing":
       return "การขายและการเงิน";
     case "Manager insights":
+    case "Manager Insights":
       return "ข้อมูลเชิงลึก";
     case "Company brief":
-      return "เอกสารสรุปบริษัท";
+    case "Project Brief":
+    case "Project docs & brief":
+      return "เอกสารและสรุปโปรเจกต์";
     case "Agent & MCP access":
+    case "MCP & AI Integration":
       return "การเชื่อมต่อ Agent & MCP";
     case "Team & seats":
-      return "ทีมและที่นั่ง";
+    case "Users & members":
+    case "Team & Seat-Day Billing":
+      return "ทีมและสมาชิก";
     default:
       return label;
   }
@@ -81,6 +95,7 @@ export function WorkrailTopbar({
   onNotice,
   onNavigate,
   onOpenProject,
+  onOpenIssueLocation,
   onProjects,
   onMyWork,
 }: {
@@ -93,30 +108,64 @@ export function WorkrailTopbar({
   onNotice: (message: string) => void;
   onNavigate: (target: WorkspaceView) => void;
   onOpenProject: (project: Project) => void;
+  onOpenIssueLocation?: (projectId: string, issueId: string) => void;
   onProjects: () => void;
   onMyWork: () => void;
 }) {
-  const { user, logout, language, setLanguage } = useWorkspaceStore();
+  const {
+    user,
+    logout,
+    language,
+    setLanguage,
+    notifications,
+    markNotificationRead,
+    markAllNotificationsRead,
+    resetTour,
+  } = useWorkspaceStore();
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
 
   useEffect(() => {
-    if (!menuOpen && !accountOpen) return;
+    if (!menuOpen && !accountOpen && !notifOpen && !helpOpen) return;
     const onEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         setMenuOpen(false);
         setAccountOpen(false);
+        setNotifOpen(false);
+        setHelpOpen(false);
       }
     };
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
-  }, [menuOpen, accountOpen]);
+  }, [menuOpen, accountOpen, notifOpen, helpOpen]);
+
+  const closePopovers = () => {
+    setMenuOpen(false);
+    setAccountOpen(false);
+    setNotifOpen(false);
+    setHelpOpen(false);
+  };
 
   const select = (target: (typeof menuItems)[number]["target"]) => {
     setMenuOpen(false);
     if (target === "Projects") onProjects();
     else if (target === "My work") onMyWork();
     else onNavigate(target);
+  };
+
+  const handleOpenNotification = (item: NotificationItem) => {
+    markNotificationRead(item.id);
+    setNotifOpen(false);
+    if (item.projectId && item.issueId && onOpenIssueLocation) {
+      onOpenIssueLocation(item.projectId, item.issueId);
+    } else if (item.projectId) {
+      const target = projects.find((p) => p.id === item.projectId);
+      if (target) onOpenProject(target);
+    }
   };
 
   return (
@@ -128,12 +177,29 @@ export function WorkrailTopbar({
           </span>
           <strong>workrail</strong>
         </button>
+
+        {activeProjectId && (
+          <button
+            type="button"
+            className="home-back-pill"
+            title={language === "th" ? "กลับหน้าโปรเจกต์ทั้งหมด" : "Back to all projects"}
+            onClick={onProjects}
+          >
+            <ArrowLeft size={13} />
+            <span>{language === "th" ? "โปรเจกต์ทั้งหมด" : "All projects"}</span>
+          </button>
+        )}
+
         <div className="home-menu-wrap">
           <button
             className="home-switcher"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            onClick={() => setMenuOpen(!menuOpen)}
+            onClick={() => {
+              const next = !menuOpen;
+              closePopovers();
+              setMenuOpen(next);
+            }}
           >
             <span className="home-switcher-icon">
               <House size={13} />
@@ -157,32 +223,38 @@ export function WorkrailTopbar({
                   </button>
                 ))}
                 <div className="home-menu-divider" />
-                <span className="home-menu-label">{language === "th" ? "โปรเจกต์" : "PROJECTS"}</span>
-                {projects.slice(0, 4).map((project) => (
-                  <button
-                    key={project.id}
-                    role="menuitem"
-                    className={activeProjectId === project.id ? "is-current" : ""}
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenProject(project);
-                    }}
-                  >
-                    <span className="home-key home-key-sm">{project.key.slice(0, 3)}</span>
-                    <span>{project.name}</span>
-                  </button>
-                ))}
+                <span className="home-menu-label">
+                  {language === "th" ? `โปรเจกต์ (${projects.length})` : `PROJECTS (${projects.length})`}
+                </span>
+                <div className="home-menu-projects-scroll">
+                  {projects.map((project) => (
+                    <button
+                      key={project.id}
+                      role="menuitem"
+                      className={activeProjectId === project.id ? "is-current" : ""}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenProject(project);
+                      }}
+                    >
+                      <span className="home-key home-key-sm">{project.key.slice(0, 3)}</span>
+                      <span className="home-menu-project-name">{project.name}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </>
           )}
         </div>
       </div>
+
       <div className="home-topbar-right">
         <button className="home-global-search" onClick={onSearch}>
           <Search size={14} />
           <span>{language === "th" ? "ค้นหา issues, ไปที่…" : "Search issues, jump to…"}</span>
           <kbd>Ctrl K</kbd>
         </button>
+
         <button
           className="home-icon-button"
           title={
@@ -197,8 +269,9 @@ export function WorkrailTopbar({
           aria-pressed={darkMode}
           onClick={onToggleDark}
         >
-          <Moon size={15} />
+          {darkMode ? <Sun size={15} /> : <Moon size={15} />}
         </button>
+
         <div className="home-lang" role="group" aria-label={language === "th" ? "เปลี่ยนภาษา" : "Switch language"}>
           <button
             type="button"
@@ -225,21 +298,145 @@ export function WorkrailTopbar({
             EN
           </button>
         </div>
-        <button
-          className="home-icon-button home-help"
-          title={language === "th" ? "ศูนย์ช่วยเหลือ" : "Help center"}
-          onClick={() => onNotice(language === "th" ? "เปิดศูนย์ช่วยเหลือแล้ว" : "Help center opened")}
-        >
-          <CircleHelp size={15} />
-          <i />
-        </button>
-        <button
-          className="home-icon-button"
-          title={language === "th" ? "การแจ้งเตือน" : "Notifications"}
-          onClick={() => onNotice(language === "th" ? "ไม่มีการแจ้งเตือนใหม่" : "You're all caught up")}
-        >
-          <Bell size={15} />
-        </button>
+
+        <div className="home-popover-wrap">
+          <button
+            className="home-icon-button home-help"
+            title={language === "th" ? "คีย์ลัดและความช่วยเหลือ" : "Help & shortcuts"}
+            aria-expanded={helpOpen}
+            onClick={() => {
+              const next = !helpOpen;
+              closePopovers();
+              setHelpOpen(next);
+            }}
+          >
+            <CircleHelp size={15} />
+            <i />
+          </button>
+          {helpOpen && (
+            <>
+              <button
+                className="home-menu-backdrop"
+                aria-label="Close help"
+                tabIndex={-1}
+                onClick={() => setHelpOpen(false)}
+              />
+              <div className="home-popover-panel" role="dialog" aria-label="Help and keyboard shortcuts">
+                <div className="home-popover-head">
+                  <strong>
+                    <Keyboard size={14} /> {language === "th" ? "คีย์ลัดและคำแนะนำ" : "Shortcuts & guide"}
+                  </strong>
+                  <button type="button" className="home-popover-close" onClick={() => setHelpOpen(false)} aria-label="Close">
+                    <X size={14} />
+                  </button>
+                </div>
+                <div className="home-help-list">
+                  <div>
+                    <span>{language === "th" ? "ค้นหาด่วนทั่วระบบ" : "Global quick search"}</span>
+                    <kbd>Ctrl / ⌘ + K</kbd>
+                  </div>
+                  <div>
+                    <span>{language === "th" ? "ย้ายหรือจัดลำดับการ์ด" : "Move & reorder cards"}</span>
+                    <kbd>Drag</kbd>
+                  </div>
+                  <div>
+                    <span>{language === "th" ? "บันทึกรายละเอียดงาน" : "Save issue description"}</span>
+                    <kbd>Ctrl / ⌘ + S</kbd>
+                  </div>
+                  <div>
+                    <span>{language === "th" ? "ปิดหน้าต่างหรือ Drawer" : "Close modal / drawer"}</span>
+                    <kbd>Esc</kbd>
+                  </div>
+                </div>
+                <div className="home-popover-foot">
+                  <Sparkles size={13} />
+                  <span>
+                    {language === "th"
+                      ? "โหมดสาธิต: ข้อมูลทั้งหมดทำงานแบบ Local Interactive Prototype"
+                      : "Interactive prototype: all boards, sprints, and MCP tools run locally."}
+                  </span>
+                </div>
+                <div className="home-help-actions">
+                  <button
+                    type="button"
+                    className="home-tour-replay-btn"
+                    onClick={() => {
+                      setHelpOpen(false);
+                      resetTour();
+                    }}
+                  >
+                    <Sparkles size={13} />
+                    {language === "th" ? "เปิดหน้าสอนใช้งาน (Interactive Tour)" : "Replay Interactive Tour"}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="home-popover-wrap">
+          <button
+            className="home-icon-button"
+            title={language === "th" ? "การแจ้งเตือน" : "Notifications"}
+            aria-expanded={notifOpen}
+            onClick={() => {
+              const next = !notifOpen;
+              closePopovers();
+              setNotifOpen(next);
+            }}
+          >
+            <Bell size={15} />
+            {unreadCount > 0 && <span className="home-notif-badge">{unreadCount}</span>}
+          </button>
+          {notifOpen && (
+            <>
+              <button
+                className="home-menu-backdrop"
+                aria-label="Close notifications"
+                tabIndex={-1}
+                onClick={() => setNotifOpen(false)}
+              />
+              <div className="home-popover-panel home-notif-panel" role="dialog" aria-label="Notifications">
+                <div className="home-popover-head">
+                  <strong>
+                    <Bell size={14} /> {language === "th" ? "การแจ้งเตือน" : "Notifications"}
+                    {unreadCount > 0 && <span className="soft-pill">{unreadCount}</span>}
+                  </strong>
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      className="home-popover-action"
+                      onClick={() => {
+                        markAllNotificationsRead();
+                        onNotice(language === "th" ? "อ่านทั้งหมดแล้ว" : "Marked all notifications read");
+                      }}
+                    >
+                      <CheckCheck size={13} /> {language === "th" ? "อ่านทั้งหมด" : "Mark all read"}
+                    </button>
+                  )}
+                </div>
+                <div className="home-notif-list">
+                  {notifications.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`home-notif-item ${item.read ? "is-read" : "is-unread"}`}
+                      onClick={() => handleOpenNotification(item)}
+                    >
+                      <span className={`home-notif-dot kind-${item.kind}`} />
+                      <div className="home-notif-copy">
+                        <strong>{item.title}</strong>
+                        <p>{item.detail}</p>
+                        <small>{item.time}</small>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
         <div className="home-account-wrap">
           <button
             type="button"
@@ -247,7 +444,11 @@ export function WorkrailTopbar({
             title="Account"
             aria-haspopup="menu"
             aria-expanded={accountOpen}
-            onClick={() => setAccountOpen(!accountOpen)}
+            onClick={() => {
+              const next = !accountOpen;
+              closePopovers();
+              setAccountOpen(next);
+            }}
           >
             {user?.initials ?? "KS"}
           </button>
@@ -277,6 +478,15 @@ export function WorkrailTopbar({
                   <Bot size={15} />
                   <span>{language === "th" ? "การเชื่อมต่อ Agent & MCP" : "Agent & MCP access"}</span>
                 </button>
+                <Link
+                  to="/onboarding"
+                  className="home-menu-link home-menu-link-anchor"
+                  role="menuitem"
+                  onClick={() => setAccountOpen(false)}
+                >
+                  <Compass size={15} />
+                  <span>{language === "th" ? "หน้าตั้งค่าเริ่มต้น (Onboarding)" : "Workspace Onboarding"}</span>
+                </Link>
                 <button
                   type="button"
                   className="home-menu-link"

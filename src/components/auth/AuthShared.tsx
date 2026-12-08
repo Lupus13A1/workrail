@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { AlertCircle, Eye, EyeOff, Loader2, Moon } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Loader2, Moon, Sun } from "lucide-react";
 
 import { useWorkspaceStore } from "@/lib/workspace-store";
 import { useI18n } from "@/lib/i18n";
@@ -62,7 +62,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
           aria-pressed={darkMode}
           onClick={() => setDarkMode(!darkMode)}
         >
-          <Moon size={15} />
+          {darkMode ? <Sun size={15} /> : <Moon size={15} />}
         </button>
         <div className="home-lang" role="group" aria-label={language === "th" ? "เปลี่ยนภาษา" : "Switch language"}>
           <button

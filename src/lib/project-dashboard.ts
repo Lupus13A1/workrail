@@ -36,6 +36,7 @@ export type Project = {
   key: string;
   template: ProjectTemplate;
   boardConfig: string[];
+  wipLimits?: Record<string, number>;
   role: "Project admin" | "Member";
   openIssues: number;
   assignedIssues: number;

@@ -13,6 +13,36 @@ export type SprintItem = {
   status: "planned" | "active" | "closed";
 };
 
+export type IssueLinkRelation = "blocks" | "blocked_by" | "relates" | "duplicates" | "clones";
+
+export type IssueLink = {
+  type: IssueLinkRelation;
+  key: string;
+};
+
+export type IssueAttachment = {
+  id: string;
+  name: string;
+  size?: string;
+  url?: string;
+};
+
+export type IssueComment = {
+  id: number;
+  author: string;
+  initials: string;
+  text: string;
+  time: string;
+  replyTo?: number;
+  edited?: boolean;
+};
+
+export type IssueHistoryEntry = {
+  text: string;
+  time: string;
+  author?: string;
+};
+
 export type Issue = {
   id: string;
   key: string;
@@ -34,7 +64,131 @@ export type Issue = {
   sprint?: string;
   points?: string;
   parent?: string;
+  workingOn?: string;
+  touches?: string[];
+  links?: IssueLink[];
+  attachmentList?: IssueAttachment[];
+  commentList?: IssueComment[];
+  history?: IssueHistoryEntry[];
+  watching?: boolean;
 };
+
+export type NotificationItem = {
+  id: string;
+  title: string;
+  detail: string;
+  time: string;
+  read: boolean;
+  projectId?: string;
+  issueId?: string;
+  kind: "mention" | "handoff" | "agent" | "sprint";
+};
+
+export type DealItem = {
+  id: string;
+  company: string;
+  project: string;
+  value: string;
+  amountNumber: number;
+  paid: string;
+  stage: string;
+  color: string;
+  progress: number;
+  docNumber: string;
+  date: string;
+  milestones: { label: string; amount: string }[];
+};
+
+export const seedNotifications: NotificationItem[] = [
+  {
+    id: "n-1",
+    title: "Alex Morgan handed off APP-126 to QA",
+    detail: "Passkey login & profile refresh ready for verification in Staging / QA",
+    time: "12m ago",
+    read: false,
+    projectId: "app",
+    issueId: "qa",
+    kind: "handoff",
+  },
+  {
+    id: "n-2",
+    title: "Claude Code updated APP-119 via MCP",
+    detail: "Prepared transactional email templates and attached test matrix",
+    time: "45m ago",
+    read: false,
+    projectId: "app",
+    issueId: "email",
+    kind: "agent",
+  },
+  {
+    id: "n-3",
+    title: "Maya Chen mentioned you in APP-108",
+    detail: "@Kittitee please confirm receipt tax breakdown layout",
+    time: "2h ago",
+    read: true,
+    projectId: "app",
+    issueId: "checkout",
+    kind: "mention",
+  },
+];
+
+export const seedDeals: DealItem[] = [
+  {
+    id: "deal-1",
+    company: "Fern & Field Co.",
+    project: "Storefront refresh",
+    value: "฿480,000",
+    amountNumber: 480000,
+    paid: "2 / 3",
+    stage: "Contract active",
+    color: "avatar-mint",
+    progress: 67,
+    docNumber: "NO. QT-2026-018",
+    date: "12 November 2026",
+    milestones: [
+      { label: "Contract signing · 30%", amount: "฿144,000" },
+      { label: "UAT delivery · 40%", amount: "฿192,000" },
+      { label: "Production launch · 30%", amount: "฿144,000" },
+    ],
+  },
+  {
+    id: "deal-2",
+    company: "Morrow Studio",
+    project: "Client portal",
+    value: "฿265,000",
+    amountNumber: 265000,
+    paid: "1 / 3",
+    stage: "Proposal sent",
+    color: "avatar-coral",
+    progress: 33,
+    docNumber: "NO. QT-2026-021",
+    date: "24 November 2026",
+    milestones: [
+      { label: "Discovery & IA · 30%", amount: "฿79,500" },
+      { label: "Beta portal · 40%", amount: "฿106,000" },
+      { label: "Final hand-off · 30%", amount: "฿79,500" },
+    ],
+  },
+  {
+    id: "deal-3",
+    company: "Sunday Supply",
+    project: "Mobile app v2",
+    value: "฿720,000",
+    amountNumber: 720000,
+    paid: "0 / 4",
+    stage: "Draft quotation",
+    color: "avatar-sky",
+    progress: 8,
+    docNumber: "NO. QT-2026-025",
+    date: "04 December 2026",
+    milestones: [
+      { label: "Kickoff deposit · 25%", amount: "฿180,000" },
+      { label: "Core flows · 25%", amount: "฿180,000" },
+      { label: "Store submission · 25%", amount: "฿180,000" },
+      { label: "Post-launch care · 25%", amount: "฿180,000" },
+    ],
+  },
+];
 
 export type WorkspaceView =
   | "Board"
@@ -70,6 +224,7 @@ export const defaultProject: Project = {
   key: "APP",
   template: "Kanban",
   boardConfig: getBoardConfig("Kanban"),
+  wipLimits: { "In Progress": 4, "In Review": 3 },
   role: "Project admin",
   openIssues: 7,
   assignedIssues: 3,
@@ -345,6 +500,7 @@ export function getProjectSampleIssues(project: Project): Issue[] {
   const first = project.boardConfig[0] ?? "To Do";
   const second = project.boardConfig[1] ?? first;
   const third = project.boardConfig[2] ?? second;
+  const activeSprintName = project.template === "Scrum" ? (project.sprintStatus?.split("·")[0]?.trim() || "Sprint 1") : undefined;
   return [
     {
       id: `${project.id}-1`,
@@ -364,6 +520,8 @@ export function getProjectSampleIssues(project: Project): Issue[] {
       description: `Initial ${project.template} workflow setup for ${project.name}.`,
       env: "Development",
       release: "v1.0.0",
+      points: "5",
+      ...(activeSprintName ? { sprint: activeSprintName } : {}),
     },
     {
       id: `${project.id}-2`,
@@ -382,6 +540,27 @@ export function getProjectSampleIssues(project: Project): Issue[] {
       description: "Verify hand-off rules and status definitions in the project brief.",
       env: "Staging / QA",
       release: "v1.0.0",
+      points: "3",
+      ...(activeSprintName ? { sprint: activeSprintName } : {}),
+    },
+    {
+      id: `${project.id}-3`,
+      key: `${project.key}-103`,
+      title: `Prepare backlog grooming notes for ${project.key}`,
+      status: first,
+      type: "Task",
+      priority: "Low",
+      assignee: "Nat Srisai",
+      initials: "NS",
+      color: "avatar-sky",
+      comments: 0,
+      attachments: 0,
+      votes: 1,
+      tags: ["Planning"],
+      description: "Collect open customer feedback and prioritize next items.",
+      env: "Development",
+      release: "v1.1.0",
+      points: "2",
     },
   ];
 }

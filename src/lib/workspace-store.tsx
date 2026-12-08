@@ -1,5 +1,14 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
+import {
+  apiConfig,
+  authApi,
+  issuesApi,
+  onApiUnauthorized,
+  projectsApi,
+  sprintsApi,
+  type ApiMode,
+} from "@/lib/api";
 import { getBoardConfig, getNextIssueNumber, type Project, type ProjectTemplate } from "@/lib/project-dashboard";
 import {
   getProjectSampleIssues,
@@ -80,6 +89,9 @@ const initialProjectSprints: Record<string, SprintItem[]> = {
 };
 
 type WorkspaceContextValue = {
+  apiMode: ApiMode;
+  isSyncing: boolean;
+  syncFromBackend: () => Promise<void>;
   user: AuthUser | null;
   isAuthenticated: boolean;
   isAuthReady: boolean;
@@ -144,6 +156,7 @@ type WorkspaceContextValue = {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     try {
@@ -203,6 +216,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
+    return onApiUnauthorized(() => {
+      setIsAuthenticated(false);
+      setUser(null);
+      try {
+        localStorage.removeItem("workrail_auth");
+        localStorage.removeItem("workrail_user");
+      } catch {}
+    });
+  }, []);
+
+  useEffect(() => {
     try {
       const isAuth = localStorage.getItem("workrail_auth") === "true";
       const storedUser = localStorage.getItem("workrail_user");
@@ -259,8 +283,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.setItem("workrail_auth", "true");
       localStorage.setItem("workrail_user", JSON.stringify(newUser));
-    } catch {
-      /* ignore storage errors */
+    } catch {}
+
+    if (apiConfig.isRemote) {
+      void authApi.login({ email: newUser.email }).catch(() => undefined);
     }
   };
 
@@ -270,8 +296,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     try {
       localStorage.removeItem("workrail_auth");
       localStorage.removeItem("workrail_user");
-    } catch {
-      /* ignore storage errors */
+    } catch {}
+    if (apiConfig.isRemote) {
+      void authApi.logout();
     }
   };
 
@@ -348,6 +375,27 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setNotifications((current) => current.map((n) => ({ ...n, read: true })));
   };
 
+  const syncFromBackend = async () => {
+    if (!apiConfig.isRemote) return;
+    setIsSyncing(true);
+    try {
+      const remoteProjects = await projectsApi.list();
+      if (remoteProjects.length > 0) {
+        setProjects(remoteProjects);
+      }
+    } catch {
+      // Keep local seed fallback if remote endpoint is unreachable
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAuthenticated && apiConfig.isRemote) {
+      void syncFromBackend();
+    }
+  }, [isAuthenticated]);
+
   const copyText = async (value: string, message = "Copied to clipboard") => {
     try {
       await navigator.clipboard.writeText(value);
@@ -374,6 +422,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const ensureProjectIssues = (project: Project) => {
     setProjectIssues((current) => (current[project.id] ? current : { ...current, [project.id]: getProjectSampleIssues(project) }));
+    if (apiConfig.isRemote) {
+      void issuesApi
+        .listByProject(project.id, project)
+        .then((remoteIssues) => {
+          setProjectIssues((current) => ({ ...current, [project.id]: remoteIssues }));
+        })
+        .catch(() => undefined);
+      void sprintsApi
+        .listByProject(project.id)
+        .then((remoteSprints) => {
+          setProjectSprints((current) => ({ ...current, [project.id]: remoteSprints }));
+        })
+        .catch(() => undefined);
+    }
   };
 
   const markRecent = (projectId: string) => {
@@ -388,25 +450,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       ...current,
       [projectId]: (current[projectId] ?? []).map((issue) => (issue.id === id ? { ...issue, ...changes } : issue)),
     }));
-
-    if (previous && changes.status !== undefined && changes.status !== previous.status) {
-      const wasDone = previous.status === "Done";
-      const isDone = changes.status === "Done";
-      if (wasDone !== isDone) {
-        const delta = isDone ? -1 : 1;
-        setProjects((current) =>
-          current.map((project) =>
-            project.id === projectId
-              ? {
-                  ...project,
-                  openIssues: Math.max(0, project.openIssues + delta),
-                  lastUpdated: "Updated just now",
-                  updatedAt: Date.now(),
-                }
-              : project,
-          ),
-        );
-      }
+    if (apiConfig.isRemote) {
+      void issuesApi.update(projectId, id, changes).catch(() => undefined);
     }
   };
 
@@ -460,6 +505,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       );
     }
     if (noticeText) setNotice(noticeText);
+
+    if (apiConfig.isRemote) {
+      void issuesApi.move(projectId, draggedId, { changes, targetId, position }).catch(() => undefined);
+    }
   };
 
   const deleteIssue = (projectId: string, id: string, key: string) => {
@@ -478,6 +527,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       );
     }
     setNotice(`Deleted ${key}`);
+    if (apiConfig.isRemote) {
+      void issuesApi.remove(projectId, id).catch(() => undefined);
+    }
   };
 
   const addIssue = (project: Project, form: FormData): Issue | null => {
@@ -541,6 +593,30 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           : item,
       ),
     );
+
+    if (apiConfig.isRemote) {
+      void issuesApi
+        .create(
+          {
+            projectId: project.id,
+            title: issue.title,
+            status: issue.status,
+            type: issue.type,
+            priority: issue.priority,
+            assignee: issue.assignee,
+            description: issue.description,
+            sprint: issue.sprint,
+            points: issue.points,
+            parent: issue.parent,
+            env: issue.env,
+            release: issue.release,
+            tags: issue.tags,
+          },
+          currentIssues.map((i) => i.key),
+          project.key,
+        )
+        .catch(() => undefined);
+    }
     return issue;
   };
 
@@ -598,6 +674,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       ),
     );
     setNotice(`Created subtask ${subtask.key} under ${parentIssue.key}`);
+
+    if (apiConfig.isRemote) {
+      void issuesApi
+        .createSubtask(
+          {
+            projectId: project.id,
+            parentIssueId: parentIssue.id,
+            parentIssueKey: parentIssue.key,
+            title: subtask.title,
+            assignee: subtask.assignee,
+            priority: subtask.priority,
+            status: subtask.status,
+          },
+          currentIssues.map((i) => i.key),
+          project.key,
+        )
+        .catch(() => undefined);
+    }
     return subtask;
   };
 
@@ -620,6 +714,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setProjects((current) => [project, ...current]);
     setRecentProjectIds((current) => [project.id, ...current.filter((id) => id !== project.id)].slice(0, 4));
     setNotice(`${project.name} created · ${project.template} board ready`);
+
+    if (apiConfig.isRemote) {
+      void projectsApi.create({ name, key, template }).catch(() => undefined);
+    }
     return project;
   };
 
@@ -649,7 +747,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   };
 
   const toggleFavorite = (id: string) => {
-    setProjects((current) => current.map((project) => (project.id === id ? { ...project, favorite: !project.favorite } : project)));
+    setProjects((current) =>
+      current.map((project) => {
+        if (project.id !== id) return project;
+        const nextFav = !project.favorite;
+        if (apiConfig.isRemote) {
+          void projectsApi.toggleFavorite(id, nextFav).catch(() => undefined);
+        }
+        return { ...project, favorite: nextFav };
+      }),
+    );
   };
 
   const createSprint = (projectId: string, sprint: Omit<SprintItem, "id" | "status" | "code">): SprintItem => {
@@ -665,6 +772,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       [projectId]: [...(current[projectId] ?? []), created],
     }));
     setNotice(`${created.code} · ${created.name} created`);
+    if (apiConfig.isRemote) {
+      void sprintsApi.create(projectId, sprint, list.length).catch(() => undefined);
+    }
     return created;
   };
 
@@ -688,6 +798,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   return (
     <WorkspaceContext.Provider
       value={{
+        apiMode: apiConfig.mode,
+        isSyncing,
+        syncFromBackend,
         user,
         isAuthenticated,
         isAuthReady,

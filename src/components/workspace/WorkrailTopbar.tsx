@@ -20,8 +20,6 @@ import {
   SquareKanban,
   Sun,
   Users,
-  WalletCards,
-  X,
 } from "lucide-react";
 
 import type { Project } from "@/lib/project-dashboard";
@@ -53,7 +51,7 @@ const menuItems: { label: string; icon: ReactNode; target: WorkspaceView | "Proj
   { label: "Manager insights", icon: <Activity size={15} />, target: "Manager Insights" },
   { label: "Project docs & brief", icon: <FileCode2 size={15} />, target: "Project Brief" },
   { label: "Agent & MCP access", icon: <Bot size={15} />, target: "MCP & AI Integration" },
-  { label: "Users & members", icon: <Users size={15} />, target: "Team & Seat-Day Billing" },
+  { label: "Users & members", icon: <Users size={15} />, target: "Users & Members" },
 ];
 
 function getLocalizedMenuLabel(label: string, lang: "en" | "th"): string {
@@ -63,23 +61,18 @@ function getLocalizedMenuLabel(label: string, lang: "en" | "th"): string {
       return "โปรเจกต์";
     case "My work":
       return "งานของฉัน";
-    case "Sales & billing":
-    case "Sales & Billing":
-      return "การขายและการเงิน";
     case "Manager insights":
     case "Manager Insights":
       return "ข้อมูลเชิงลึก";
     case "Company brief":
-    case "Project Brief":
     case "Project docs & brief":
       return "เอกสารและสรุปโปรเจกต์";
     case "Agent & MCP access":
     case "MCP & AI Integration":
       return "การเชื่อมต่อ Agent & MCP";
-    case "Team & seats":
     case "Users & members":
-    case "Team & Seat-Day Billing":
-      return "ทีมและสมาชิก";
+    case "Users & Members":
+      return "ผู้ใช้และสมาชิก";
     default:
       return label;
   }

@@ -27,16 +27,7 @@ import {
   X,
 } from "lucide-react";
 
-import type { Project } from "@/lib/project-dashboard";
-import {
-  columns,
-  people,
-  peopleAvatars,
-  seedDeals,
-  statusClass,
-  type DealItem,
-  type Issue,
-} from "@/lib/workspace-data";
+import { columns, people, peopleAvatars, statusClass, type Issue } from "@/lib/workspace-data";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SectionHeading } from "@/components/workspace/BoardViews";
@@ -449,349 +440,9 @@ export function BriefView({ onCopy }: { onCopy: (text: string, message?: string)
   );
 }
 
-export function SalesView({ onNotice }: { onNotice: (message: string) => void }) {
-  const { t, language } = useI18n();
-  const [deals, setDeals] = useState<DealItem[]>(seedDeals);
-  const [selectedDealId, setSelectedDealId] = useState<string>(seedDeals[0]?.id ?? "deal-1");
-  const [stageFilter, setStageFilter] = useState<string>("All");
-  const [documentType, setDocumentType] = useState("Quotation");
-  const [newDealOpen, setNewDealOpen] = useState(false);
-  const [dealCompany, setDealCompany] = useState("");
-  const [dealProject, setDealProject] = useState("");
-  const [dealAmount, setDealAmount] = useState("320000");
-
-  const stages = ["All", "Contract active", "Proposal sent", "Draft quotation"];
-  const visibleDeals = stageFilter === "All" ? deals : deals.filter((d) => d.stage === stageFilter);
-  const selectedDeal = deals.find((d) => d.id === selectedDealId) ?? deals[0]!;
-  const totalContractValue = deals.reduce((sum, d) => sum + d.amountNumber, 0);
-  const outstandingAmount = deals.reduce((sum, d) => sum + Math.round((d.amountNumber * (100 - d.progress)) / 100), 0);
-
-  return (
-    <div className="subpage">
-      <SectionHeading
-        eyebrow={t.subpages.sales.eyebrow}
-        title={t.subpages.sales.title}
-        description={t.subpages.sales.description}
-        action={
-          <Button size="sm" onClick={() => setNewDealOpen(true)}>
-            <Plus size={15} /> {t.subpages.sales.newDeal}
-          </Button>
-        }
-      />
-      <div className="sales-summary">
-        <div>
-          <small>{t.subpages.sales.activeContractValue}</small>
-          <strong>฿{totalContractValue.toLocaleString()}</strong>
-          <span>
-            <ArrowUpRight size={14} /> 12% this quarter
-          </span>
-        </div>
-        <div>
-          <small>{t.subpages.sales.outstandingPayments}</small>
-          <strong>฿{outstandingAmount.toLocaleString()}</strong>
-          <span>Across {deals.length} active deals</span>
-        </div>
-        <div>
-          <small>{t.subpages.sales.activeClients}</small>
-          <strong>{String(deals.length + 5).padStart(2, "0")}</strong>
-          <span>{deals.length} deals in progress</span>
-        </div>
-      </div>
-      <div className="sales-content">
-        <div className="deal-list">
-          <div className="deal-list-heading">
-            <h3>{t.subpages.sales.activeDeals}</h3>
-            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-              <Filter size={13} />
-              <select
-                className="cp-input"
-                style={{ height: "28px", fontSize: "12px", width: "135px" }}
-                aria-label="Filter deals by stage"
-                value={stageFilter}
-                onChange={(e) => setStageFilter(e.target.value)}
-              >
-                {stages.map((st) => (
-                  <option key={st} value={st}>
-                    {st === "All" ? "All stages" : st}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          {visibleDeals.map((deal) => (
-            <article
-              className={`deal-row ${deal.id === selectedDeal.id ? "is-selected" : ""}`}
-              key={deal.id}
-              onClick={() => setSelectedDealId(deal.id)}
-              style={{ cursor: "pointer" }}
-            >
-              <span className={`avatar deal-avatar ${deal.color}`}>
-                {deal.company
-                  .split(" ")
-                  .map((word) => word[0])
-                  .slice(0, 2)
-                  .join("")}
-              </span>
-              <div className="deal-main">
-                <strong>{deal.company}</strong>
-                <small>
-                  <Layers3 size={12} /> {deal.project}
-                </small>
-                <div className="deal-progress">
-                  <span style={{ width: `${deal.progress}%` }} />
-                </div>
-                <small>{deal.paid} milestones paid</small>
-              </div>
-              <div className="deal-value">
-                <strong>{deal.value}</strong>
-                <span>{deal.stage}</span>
-              </div>
-              <Button
-                variant="ghost"
-                size="icon"
-                title={`Preview ${deal.company}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedDealId(deal.id);
-                  onNotice(`Loaded ${deal.company} in document preview`);
-                }}
-              >
-                <ChevronRight size={17} />
-              </Button>
-            </article>
-          ))}
-        </div>
-        <div className="document-preview">
-          <div className="preview-header">
-            <div>
-              <span className="eyebrow">{t.subpages.sales.docPreview}</span>
-              <h3>{selectedDeal.company}</h3>
-            </div>
-            <Button
-              size="icon"
-              variant="ghost"
-              title="Copy document number"
-              onClick={() => onNotice(`Copied ${selectedDeal.docNumber}`)}
-            >
-              <Ellipsis size={18} />
-            </Button>
-          </div>
-          <div className="preview-options">
-            <div className="segmented">
-              {[
-                { key: "Quotation", label: t.subpages.sales.quotation },
-                { key: "Billing note", label: t.subpages.sales.billingNote },
-                { key: "Receipt", label: t.subpages.sales.receipt },
-              ].map((kind) => (
-                <button
-                  key={kind.key}
-                  className={documentType === kind.key ? "segment-active" : ""}
-                  onClick={() => setDocumentType(kind.key)}
-                >
-                  {kind.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="paper-preview">
-            <div className="paper-top">
-              <span className="brand-mark small-brand">
-                <Layers3 size={15} />
-              </span>
-              <span>
-                NORTHSTAR
-                <br />
-                STUDIO
-              </span>
-              <span className="paper-document-label">
-                {documentType.toUpperCase()}
-                <strong>{selectedDeal.docNumber}</strong>
-              </span>
-            </div>
-            <hr />
-            <small>PREPARED FOR</small>
-            <h4>{selectedDeal.company}</h4>
-            <p>
-              {selectedDeal.project} · {selectedDeal.date}
-            </p>
-            <div className="paper-table">
-              <span>DELIVERY MILESTONE</span>
-              <span>AMOUNT</span>
-              {selectedDeal.milestones.map((m) => (
-                <div key={m.label} style={{ display: "contents" }}>
-                  <p>{m.label}</p>
-                  <p>{m.amount}</p>
-                </div>
-              ))}
-            </div>
-            <div className="paper-total">
-              <span>TOTAL CONTRACT VALUE</span>
-              <strong>{selectedDeal.value}.00</strong>
-            </div>
-            <div className="paper-foot">Northstar Studio · Bangkok, Thailand</div>
-          </div>
-          <div className="preview-actions">
-            <Button variant="outline" onClick={() => window.print()}>
-              <Download size={14} /> {t.subpages.sales.downloadPdf}
-            </Button>
-            <Button
-              onClick={() => {
-                setDeals((prev) =>
-                  prev.map((d) =>
-                    d.id === selectedDeal.id && d.stage === "Draft quotation"
-                      ? { ...d, stage: "Proposal sent" }
-                      : d,
-                  ),
-                );
-                onNotice(`${documentType} for ${selectedDeal.company} marked as sent`);
-              }}
-            >
-              <Send size={14} /> {t.subpages.sales.markAsSent}
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {newDealOpen && (
-        <div
-          className="modal-scrim"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setNewDealOpen(false);
-          }}
-        >
-          <form
-            className="create-modal confirm-dialog-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Create new deal"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const company = dealCompany.trim();
-              const proj = dealProject.trim();
-              const amt = Math.max(10000, Number(dealAmount) || 100000);
-              if (!company || !proj) return;
-              const half = Math.round(amt * 0.5);
-              const created: DealItem = {
-                id: `deal-${Date.now()}`,
-                company,
-                project: proj,
-                value: `฿${amt.toLocaleString()}`,
-                amountNumber: amt,
-                paid: "0 / 2",
-                stage: "Draft quotation",
-                color: "avatar-lilac",
-                progress: 10,
-                docNumber: `NO. QT-2026-0${deals.length + 26}`,
-                date: "08 December 2026",
-                milestones: [
-                  { label: "Kickoff · 50%", amount: `฿${half.toLocaleString()}` },
-                  { label: "Delivery · 50%", amount: `฿${(amt - half).toLocaleString()}` },
-                ],
-              };
-              setDeals((prev) => [created, ...prev]);
-              setSelectedDealId(created.id);
-              setDealCompany("");
-              setDealProject("");
-              setNewDealOpen(false);
-              onNotice(language === "th" ? `สร้างดีล ${company} แล้ว` : `Created deal for ${company}`);
-            }}
-          >
-            <div className="modal-header">
-              <div>
-                <span className="eyebrow">COMMERCIAL WORKSPACE</span>
-                <h2>{t.subpages.sales.newDeal}</h2>
-              </div>
-              <Button type="button" size="icon" variant="ghost" onClick={() => setNewDealOpen(false)}>
-                <X size={16} />
-              </Button>
-            </div>
-            <label className="form-label">
-              Client / Company
-              <input
-                className="cp-input"
-                autoFocus
-                placeholder="e.g. Acme Retail Co."
-                value={dealCompany}
-                onChange={(e) => setDealCompany(e.target.value)}
-                required
-              />
-            </label>
-            <label className="form-label">
-              Project name
-              <input
-                className="cp-input"
-                placeholder="e.g. E-commerce redesign"
-                value={dealProject}
-                onChange={(e) => setDealProject(e.target.value)}
-                required
-              />
-            </label>
-            <label className="form-label">
-              Contract value (THB)
-              <input
-                className="cp-input"
-                type="number"
-                min={1000}
-                value={dealAmount}
-                onChange={(e) => setDealAmount(e.target.value)}
-                required
-              />
-            </label>
-            <div className="modal-actions">
-              <Button type="button" variant="outline" onClick={() => setNewDealOpen(false)}>
-                {t.common.cancel}
-              </Button>
-              <Button type="submit">{t.common.create}</Button>
-            </div>
-          </form>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function InsightsView({
-  issues,
-  allIssueEntries,
-  projects,
-  onOpen,
-}: {
-  issues: Issue[];
-  allIssueEntries?: { project: Project; issue: Issue }[];
-  projects?: Project[];
-  onOpen: (id: string, projectId?: string) => void;
-}) {
-  const { t, language } = useI18n();
-  const { sessionAiKey } = useWorkspaceStore();
-  const [timeframe, setTimeframe] = useState<"week" | "month">("week");
-  const [scopeProjectId, setScopeProjectId] = useState<string>("all");
-  const [aiSummaryText, setAiSummaryText] = useState<string>("");
-  const [aiSummarizing, setAiSummarizing] = useState(false);
-
-  const scopedEntries = useMemo(() => {
-    if (allIssueEntries && allIssueEntries.length > 0) {
-      return scopeProjectId === "all"
-        ? allIssueEntries
-        : allIssueEntries.filter((e) => e.project.id === scopeProjectId);
-    }
-    return issues.map((issue) => ({ project: undefined as Project | undefined, issue }));
-  }, [allIssueEntries, issues, scopeProjectId]);
-
-  const scopedIssues = scopedEntries.map((e) => e.issue);
-  const done = scopedIssues.filter((issue) => issue.status === "Done").length;
-  const inReviewEntries = scopedEntries.filter((e) => e.issue.status === "In Review" || e.issue.status === "Testing (UAT)");
-  const aiCount = scopedIssues.filter((i) => Boolean(i.ai)).length;
-  const avgCycle = timeframe === "week" ? (done > 3 ? "2.8" : "3.2") : "3.9";
-  const multiplier = timeframe === "week" ? 1 : 2;
-  const barPairs: [number, number][] = [
-    [3, 4],
-    [5, 7],
-    [3, 5],
-    [6, 8],
-    [4, 7],
-    [5, Math.min(9, 5 + Math.round(aiCount / 2))],
-    [Math.min(9, 4 + done), Math.min(10, 5 + done)],
-  ];
+export function InsightsView({ issues, onOpen }: { issues: Issue[]; onOpen: (id: string) => void }) {
+  const { t } = useI18n();
+  const done = issues.filter((issue) => issue.status === "Done").length;
 
   return (
     <div className="subpage">
@@ -1143,15 +794,7 @@ type AgentRecord = {
 
 export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: string) => void }) {
   const { t, language } = useI18n();
-  const { sessionAiKey, setSessionAiKey } = useWorkspaceStore();
-  const [testingAi, setTestingAi] = useState(false);
-  const [aiTestResult, setAiTestResult] = useState<string>("");
-  const [agents, setAgents] = useState<AgentRecord[]>([]);
-  const [createAgentOpen, setCreateAgentOpen] = useState(false);
-  const [newAgentName, setNewAgentName] = useState("");
-  const [newAgentRole, setNewAgentRole] = useState("Developer");
-  const [logsAgentId, setLogsAgentId] = useState<string | null>(null);
-  const [directoryOpen, setDirectoryOpen] = useState(false);
+  const [agents, setAgents] = useState<{ id: string; name: string; role: string; paused: boolean }[]>([]);
   const [tokens, setTokens] = useState<{ id: string; name: string; role: string; expiry: string; preview: string }[]>([]);
   const [tokenName, setTokenName] = useState("Claude Code");
   const [tokenRole, setTokenRole] = useState("");
@@ -1957,20 +1600,9 @@ export function IntegrationView({ onCopy }: { onCopy: (text: string, message?: s
 
 export function TeamView({ onNotice }: { onNotice: (message: string) => void }) {
   const { t, language } = useI18n();
-  const [members, setMembers] = useState(() =>
-    people.map((name, index) => ({
-      name,
-      initials: peopleAvatars[name]?.[0] ?? "TM",
-      color: peopleAvatars[name]?.[1] ?? "avatar-mint",
-      active: index < 3,
-      role: ["Project admin", "Developer", "QA", "BA"][index] ?? "Developer",
-      access: index === 0 ? "Project admin" : "Member",
-    })),
-  );
-  const [inviteOpen, setInviteOpen] = useState(false);
-  const [inviteName, setInviteName] = useState("");
-  const [inviteRole, setInviteRole] = useState("Developer");
-  const activeCount = members.filter((m) => m.active).length;
+  const [activePeople, setActivePeople] = useState([true, true, true, false]);
+  const [memberRoles, setMemberRoles] = useState(["Project admin", "Developer", "QA", "BA"]);
+  const activeCount = activePeople.filter(Boolean).length;
 
   const toggle = (index: number) => {
     const member = members[index];
@@ -2016,7 +1648,7 @@ export function TeamView({ onNotice }: { onNotice: (message: string) => void }) 
           </strong>
           <p>
             <span className="free-badge">
-              <Sparkles size={12} /> {language === "th" ? "สิทธิ์เดียวกับเจ้าของ (ใช้งานฟรีเสมอ)" : "Same permissions as owner (user parity)"}
+              <Sparkles size={12} /> {language === "th" ? "สิทธิ์เดียวกับเจ้าของบัญชี" : "Same permissions as owner (user parity)"}
             </span>
           </p>
           <div className="agent-icons">
@@ -2040,7 +1672,7 @@ export function TeamView({ onNotice }: { onNotice: (message: string) => void }) 
             4 <small>{language === "th" ? "บทบาท" : "lanes"}</small>
           </strong>
           <p>Developer · QA · BA · DevOps</p>
-          <div className="seat-formula">{language === "th" ? "ใช้สำหรับกำหนดบอร์ดและการส่งมอบงาน" : "Used for board lane guidance & handoffs"}</div>
+          <div>{language === "th" ? "ใช้สำหรับกำหนดบอร์ดและการส่งมอบงาน" : "Used for board lane guidance & handoffs"}</div>
         </div>
       </div>
       <div className="member-table-wrap">
